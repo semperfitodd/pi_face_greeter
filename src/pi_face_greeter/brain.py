@@ -9,7 +9,7 @@ from typing import Any
 
 import anthropic
 
-from pi_face_greeter.config import BrainConfig
+from pi_face_greeter.config import BrainConfig, Config
 from pi_face_greeter.store import Person, Store
 from pi_face_greeter.tools import END_CONVERSATION, Toolbox
 
@@ -255,3 +255,8 @@ class Brain:
         text = " ".join(b.text for b in response.content if b.type == "text")
         text = clean_for_speech(" ".join(text.split()))
         return text or template_greeting(context)
+
+
+def build_brain(config: Config) -> Brain:
+    key = config.secrets.anthropic_api_key
+    return Brain(config.brain, key.get_secret_value() if key else None)

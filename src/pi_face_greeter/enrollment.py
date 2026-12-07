@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pi_face_greeter.camera import Camera, CameraError, Image, encode_jpeg
+from pi_face_greeter.camera import Camera, CameraError, Image
 from pi_face_greeter.config import VisionConfig
 from pi_face_greeter.store import Person, Store, StoreError
 from pi_face_greeter.vision import (
@@ -19,14 +19,13 @@ from pi_face_greeter.vision import (
     Matcher,
     Vector,
     build_matcher,
+    face_jpeg,
 )
 
 logger = logging.getLogger(__name__)
 
 DUPLICATE_SIMILARITY = 0.97
 """Samples closer than this to one already taken add nothing; ask for a new pose instead."""
-
-PHOTO_MARGIN = 0.25
 
 
 class EnrollmentError(Exception):
@@ -110,15 +109,6 @@ def check_not_someone_else(
         raise EnrollmentError(f"this face already belongs to {name}")
 
 
-def profile_photo(sample: Sample) -> bytes:
-    box = sample.detection.box
-    height, width = sample.image.shape[:2]
-    pad_w, pad_h = int(box.w * PHOTO_MARGIN), int(box.h * PHOTO_MARGIN)
-    top, left = max(0, box.y - pad_h), max(0, box.x - pad_w)
-    bottom, right = min(height, box.y + box.h + pad_h), min(width, box.x + box.w + pad_w)
-    return encode_jpeg(sample.image[top:bottom, left:right], quality=90)
-
-
 def save_enrollment(
     store: Store,
     data_path: Path,
@@ -135,7 +125,7 @@ def save_enrollment(
     best = max(samples, key=lambda s: s.detection.score * s.detection.box.area)
     path = photo_path(data_path, person.id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(profile_photo(best))
+    path.write_bytes(face_jpeg(best.image, best.detection.box))
     return person
 
 

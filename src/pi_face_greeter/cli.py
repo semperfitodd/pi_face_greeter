@@ -1,4 +1,5 @@
 import argparse
+import asyncio
 import logging
 import sys
 import threading
@@ -17,12 +18,13 @@ from pi_face_greeter.audio_in import (
     NoHooks,
     download_stt_model,
 )
-from pi_face_greeter.audio_out import AudioOutError, Speaker, Synthesizer, default_player
-from pi_face_greeter.brain import Brain, build_context
+from pi_face_greeter.audio_out import AudioOutError, build_speaker
+from pi_face_greeter.brain import build_brain, build_context
 from pi_face_greeter.camera import CameraError, Image, encode_jpeg, open_camera
 from pi_face_greeter.config import Config, ConfigError, load_config
 from pi_face_greeter.enrollment import EnrollmentError, Progress, camera_frames, enroll, photo_path
 from pi_face_greeter.models import ModelError, ensure_model, models_dir, required_models
+from pi_face_greeter.orchestrator import run_robot
 from pi_face_greeter.store import DB_FILENAME, Store, StoreError
 from pi_face_greeter.tools import conversation_tools
 from pi_face_greeter.vision import (
@@ -207,14 +209,9 @@ def _forget(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
-def build_speaker(config: Config) -> Speaker:
-    synthesizer = Synthesizer(config.audio_out, models_dir(config.data_path))
-    return Speaker(synthesizer, default_player(config.audio_out))
-
-
 def _say(args: argparse.Namespace, config: Config) -> int:
     try:
-        speaker = build_speaker(config)
+        speaker = build_speaker(config.audio_out, models_dir(config.data_path))
         peak = 0.0
 
         def track(value: float) -> None:
@@ -235,7 +232,7 @@ def _say(args: argparse.Namespace, config: Config) -> int:
 def _listen(args: argparse.Namespace, config: Config) -> int:
     try:
         recognizer = MoonshineRecognizer(config.audio_in, models_dir(config.data_path))
-        speaker = build_speaker(config)
+        speaker = build_speaker(config.audio_out, models_dir(config.data_path))
         with Microphone(config.audio_in.device) as microphone:
             speaker.chime()
             print("Listening...")
@@ -255,7 +252,7 @@ def _test_audio(args: argparse.Namespace, config: Config) -> int:
     """Speak a phrase and transcribe it through the mic: checks speaker, mic, and STT together."""
     try:
         recognizer = MoonshineRecognizer(config.audio_in, models_dir(config.data_path))
-        speaker = build_speaker(config)
+        speaker = build_speaker(config.audio_out, models_dir(config.data_path))
         with Microphone(config.audio_in.device) as microphone:
             result: list[object] = []
             listener = threading.Thread(
@@ -278,11 +275,6 @@ def _test_audio(args: argparse.Namespace, config: Config) -> int:
     print(f"Said:  {args.phrase}")
     print(f"Heard: {heard.text if heard else '(nothing)'}")  # type: ignore[attr-defined]
     return 0 if heard else 1
-
-
-def build_brain(config: Config) -> Brain:
-    key = config.secrets.anthropic_api_key
-    return Brain(config.brain, key.get_secret_value() if key else None)
 
 
 def _chat(args: argparse.Namespace, config: Config) -> int:
@@ -316,10 +308,22 @@ def _chat(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
+def _run(_: argparse.Namespace, config: Config) -> int:
+    try:
+        asyncio.run(run_robot(config))
+    except (AudioInError, AudioOutError, CameraError, ModelError, StoreError) as exc:
+        print(f"Could not start: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pgf", description="Pi Face Greeter")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
+
+    run = commands.add_parser("run", help="run the robot: face page, greetings, conversation")
+    run.set_defaults(handler=_run)
 
     commands.add_parser("config", help="validate and print the effective config").set_defaults(
         handler=_show_config

@@ -1,0 +1,275 @@
+import itertools
+import threading
+from collections.abc import Callable, Iterator, Sequence
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+import pytest
+from test_brain import FakeClient, response, text, tool_use
+from test_camera import FakeCamera
+
+from pi_face_greeter import orchestrator as orch
+from pi_face_greeter.audio_in import Utterance
+from pi_face_greeter.brain import OFFLINE_LINE, Brain
+from pi_face_greeter.config import CameraConfig, Config, load_config
+from pi_face_greeter.events import EventBus
+from pi_face_greeter.orchestrator import GOODBYE, Orchestrator, Stop, TalkRequest, VisionLoop
+from pi_face_greeter.store import Store
+from pi_face_greeter.vision import (
+    EMBEDDING_MODEL_ID,
+    Arrived,
+    Box,
+    Matcher,
+    TrackedFace,
+    VisionPipeline,
+    VisionResult,
+)
+
+NOW = datetime(2026, 12, 6, 15, 0, tzinfo=UTC)
+BOX = Box(200, 150, 120, 140)
+
+
+class FakeSpeaker:
+    def __init__(self) -> None:
+        self.said: list[str] = []
+        self.chimes = 0
+
+    def say(self, text: str, on_level: Callable[[float], None] = lambda _: None) -> bool:
+        on_level(0.5)
+        self.said.append(text)
+        return True
+
+    def chime(self) -> None:
+        self.chimes += 1
+
+    def stop(self) -> None:
+        pass
+
+
+class FakeListener:
+    def __init__(self, script: list[str | None], on_listen: Callable[[], None] = lambda: None):
+        self.script = script
+        self.on_listen = on_listen
+        self.keyterms: list[Sequence[str]] = []
+
+    def listen(self, keyterms: Sequence[str]) -> Utterance | None:
+        self.keyterms.append(keyterms)
+        self.on_listen()
+        said = self.script.pop(0) if self.script else None
+        return Utterance(said, 1.0) if said else None
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.t = 100.0
+
+    def __call__(self) -> float:
+        return self.t
+
+
+@pytest.fixture(autouse=True)
+def no_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(orch, "HAPPY_SECONDS", 0.0)
+    monkeypatch.setattr(orch, "ECHO_TAIL_SECONDS", 0.0)
+
+
+@pytest.fixture
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Config:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    return load_config(tmp_path)
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> Iterator[Store]:
+    with Store.open(tmp_path / "pgf.db") as opened:
+        yield opened
+
+
+def build(
+    config: Config,
+    store: Store,
+    replies: list | None,
+    script: list[str | None],
+    clock: Clock | None = None,
+    busy: bool = False,
+) -> tuple[Orchestrator, FakeSpeaker, FakeListener, EventBus]:
+    clock = clock or Clock()
+    bus = EventBus()
+    speaker = FakeSpeaker()
+    listener = FakeListener(script)
+    client = FakeClient(replies) if replies is not None else None
+    orchestrator = Orchestrator(
+        config=config,
+        store=store,
+        bus=bus,
+        brain=Brain(config.brain, None, client),
+        speaker=speaker,
+        listener=listener,
+        busy=lambda: busy,
+        clock=lambda: NOW,
+        monotonic=clock,
+    )
+    return orchestrator, speaker, listener, bus
+
+
+def see(orchestrator: Orchestrator, person_id: int | None, *events: Arrived) -> None:
+    face = TrackedFace(0, BOX, True, person_id)
+    orchestrator.on_vision(VisionResult([face], list(events), (640, 480)))
+
+
+def test_known_person_is_greeted_and_chats(config: Config, store: Store) -> None:
+    ava = store.add_person("Ava")
+    orchestrator, speaker, listener, _ = build(
+        config,
+        store,
+        [response(text("Hi Ava! How was hockey?")), response(text("Nice. Did you win?"))],
+        ["It was fun"],
+    )
+    arrival = Arrived(0, ava.id, 1.0)
+    see(orchestrator, ava.id, arrival)
+    assert orchestrator.events.get_nowait() == arrival
+    orchestrator.handle(arrival)
+    assert speaker.said == ["Hi Ava! How was hockey?", "Nice. Did you win?"]
+    assert [line["who"] for line in orchestrator.transcript] == ["bot", "user", "bot"]
+    assert "Ava" in listener.keyterms[0] and "Freyja" in listener.keyterms[0]
+    last = store.last_visit(ava.id)
+    assert last and last.greeted
+
+
+def test_recent_visitor_only_gets_a_smile(config: Config, store: Store) -> None:
+    ava = store.add_person("Ava")
+    store.record_visit(ava.id, greeted=True, at=NOW - timedelta(minutes=5))
+    orchestrator, speaker, _, _ = build(config, store, [], [])
+    see(orchestrator, ava.id)
+    orchestrator.handle(Arrived(0, ava.id, 1.0))
+    assert speaker.said == []
+    last = store.last_visit(ava.id)
+    assert last and not last.greeted
+
+
+def test_custom_greeting_and_offline_brain(config: Config, store: Store) -> None:
+    ava = store.add_person("Ava")
+    store.update_person(ava.id, greeting="Welcome back, captain!")
+    orchestrator, speaker, _, _ = build(config, store, None, ["hello"])
+    see(orchestrator, ava.id)
+    orchestrator.handle(Arrived(0, ava.id, 1.0))
+    assert speaker.said == ["Welcome back, captain!", OFFLINE_LINE]
+
+
+def test_pending_people_and_busy_and_gone_are_ignored(config: Config, store: Store) -> None:
+    pending = store.add_person("Zed", status="pending")
+    ava = store.add_person("Ava")
+    orchestrator, speaker, _, _ = build(config, store, [], [])
+    see(orchestrator, pending.id)
+    orchestrator.handle(Arrived(0, pending.id, 1.0))
+    orchestrator.handle(Arrived(5, ava.id, 1.0))
+    busy, busy_speaker, _, _ = build(config, store, [], [], busy=True)
+    see(busy, ava.id)
+    busy.handle(Arrived(0, ava.id, 1.0))
+    assert speaker.said == busy_speaker.said == []
+
+
+def test_stranger_is_saved_as_pending_when_they_say_their_name(
+    config: Config, store: Store
+) -> None:
+    orchestrator, speaker, _, _ = build(
+        config,
+        store,
+        [
+            response(text("Hi there! What's your name?")),
+            response(text("Nice to meet you, Mia!"), tool_use("learn_name", {"name": "mia"})),
+            response(text("Welcome!")),
+        ],
+        ["I'm Mia"],
+    )
+    vectors = tuple(np.eye(128, dtype=np.float32)[:3])
+    arrival = Arrived(0, None, 1.0, vectors, b"jpeg")
+    see(orchestrator, None, arrival)
+    orchestrator.handle(arrival)
+    mia = store.find_person("Mia")
+    assert mia and mia.status == "pending"
+    assert store.count_embeddings(mia.id, EMBEDDING_MODEL_ID) == 3
+    assert (config.data_path / "faces" / f"{mia.id}.jpg").read_bytes() == b"jpeg"
+    assert speaker.said[0] == "Hi there! What's your name?"
+
+
+def test_stranger_name_collision_gets_a_suffix(config: Config, store: Store) -> None:
+    store.add_person("Mia")
+    orchestrator, _, _, _ = build(config, store, [], [])
+    person_id = orchestrator.save_stranger(Arrived(0, None, 1.0), "mia")
+    assert store.get_person(person_id).name == "Mia 2"
+
+
+def test_walking_away_ends_with_goodbye(config: Config, store: Store) -> None:
+    ava = store.add_person("Ava")
+    clock = Clock()
+    orchestrator, speaker, listener, _ = build(
+        config, store, [response(text("Hi Ava!"))], [None], clock
+    )
+    listener.on_listen = lambda: setattr(clock, "t", clock.t + 60)
+    see(orchestrator, ava.id)
+    orchestrator.handle(Arrived(0, ava.id, 1.0))
+    assert speaker.said == ["Hi Ava!", GOODBYE]
+
+
+def test_tap_to_talk_chimes_and_listens(config: Config, store: Store) -> None:
+    ava = store.add_person("Ava")
+    orchestrator, speaker, _, _ = build(config, store, [response(text("Hey Ava."))], ["hi"])
+    see(orchestrator, ava.id)
+    orchestrator.handle(TalkRequest())
+    assert speaker.chimes == 1
+    assert speaker.said == ["Hey Ava."]
+
+
+def test_run_stops_and_survives_errors(config: Config, store: Store) -> None:
+    orchestrator, _, _, _ = build(config, store, [], [])
+    see(orchestrator, 999)
+    orchestrator.events.put(Arrived(0, 999, 1.0))
+    orchestrator.events.put(Stop())
+    orchestrator.run()
+
+
+def test_faces_are_published_with_names(config: Config, store: Store) -> None:
+    ava = store.add_person("Ava")
+    orchestrator, _, _, bus = build(config, store, [], [])
+    published: list[dict] = []
+    bus.publish = lambda type, **data: published.append({"type": type, **data})
+    see(orchestrator, ava.id)
+    [faces] = [e for e in published if e["type"] == "faces"]
+    assert faces["faces"][0]["name"] == "Ava"
+    assert (faces["width"], faces["height"]) == (640, 480)
+
+
+class NoFaces:
+    def detect(self, image: np.ndarray) -> list:
+        return []
+
+    def embed(self, image: np.ndarray, detection: object) -> np.ndarray:
+        raise AssertionError
+
+
+def test_vision_loop_reports_and_reloads(config: Config, store: Store) -> None:
+    from pi_face_greeter.store import Embeddings
+
+    results: list[VisionResult] = []
+    seen = threading.Event()
+    images = (np.zeros((48, 64, 3), dtype=np.uint8) for _ in itertools.count())
+    empty = Matcher(Embeddings((), np.empty((0, 0), dtype=np.float32)), 0.36, 0.05)
+    with FakeCamera(CameraConfig(fps=30), images) as camera:
+        pipeline = VisionPipeline(NoFaces(), empty, config.vision)
+
+        def report(result: VisionResult) -> None:
+            results.append(result)
+            if len(results) >= 3:
+                seen.set()
+
+        loop = VisionLoop(camera, pipeline, store, config, report)
+        loop.request_reload()
+        thread = threading.Thread(target=loop.run)
+        thread.start()
+        assert seen.wait(5)
+        loop.stop()
+        thread.join(5)
+    assert pipeline.matcher is not empty
+    assert results[0].faces == []

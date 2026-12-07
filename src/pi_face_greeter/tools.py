@@ -70,6 +70,7 @@ class Toolbox:
 
 
 END_CONVERSATION = "end_conversation"
+LEARN_NAME = "learn_name"
 
 
 def end_conversation_tool(toolbox: Toolbox) -> Tool:
@@ -106,9 +107,36 @@ def remember_fact_tool(store: Store, person_id: int) -> Tool:
     )
 
 
-def conversation_tools(store: Store, person_id: int | None) -> Toolbox:
+LearnName = Callable[[str], int]
+"""Saves a stranger under the name they gave and returns their new (pending) person id."""
+
+
+def learn_name_tool(toolbox: Toolbox, store: Store, save: LearnName) -> Tool:
+    def learn(args: dict[str, str]) -> str:
+        person_id = save(args["name"])
+        toolbox.tools.pop(LEARN_NAME)
+        toolbox.add(remember_fact_tool(store, person_id))
+        return "Saved. You'll recognize them next time once the owner approves."
+
+    return Tool(
+        name=LEARN_NAME,
+        description=(
+            "Call this once the person tells you their name, so you can recognize their face "
+            "next time. Use the name they want to be called, capitalized normally."
+        ),
+        handler=learn,
+        params={"name": "Their first name, or the name they gave."},
+        max_length=60,
+    )
+
+
+def conversation_tools(
+    store: Store, person_id: int | None, learn_name: LearnName | None = None
+) -> Toolbox:
     toolbox = Toolbox()
     toolbox.add(end_conversation_tool(toolbox))
     if person_id is not None:
         toolbox.add(remember_fact_tool(store, person_id))
+    elif learn_name is not None:
+        toolbox.add(learn_name_tool(toolbox, store, learn_name))
     return toolbox

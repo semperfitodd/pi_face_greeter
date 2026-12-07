@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 import numpy.typing as npt
 
-from pi_face_greeter.camera import Image
+from pi_face_greeter.camera import Image, encode_jpeg
 from pi_face_greeter.config import VisionConfig
 from pi_face_greeter.models import SFACE, YUNET, require_model
 from pi_face_greeter.store import Embeddings, Store
@@ -20,6 +20,7 @@ EMBEDDING_MODEL_ID = "sface-2021dec"
 IOU_MATCH_THRESHOLD = 0.3
 NMS_THRESHOLD = 0.3
 TOP_K = 50
+PHOTO_MARGIN = 0.25
 
 
 @dataclass(frozen=True)
@@ -153,6 +154,9 @@ class Arrived:
     track_id: int
     person_id: int | None
     at: float
+    vectors: tuple[Vector, ...] = field(default=(), compare=False)
+    """For a stranger: the embeddings seen, so they can be saved once they say their name."""
+    photo: bytes | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -171,6 +175,7 @@ class Track:
     box: Box
     last_seen: float
     votes: deque[int | None]
+    vectors: deque[Vector]
     decided: bool = False
     person_id: int | None = None
     best_score: float = 0.0
@@ -215,11 +220,13 @@ class VisionPipeline:
         for track, detection in self._associate(detections, now):
             if track.decided:
                 continue
-            match = self.matcher.match(self.model.embed(image, detection))
+            vector = self.model.embed(image, detection)
+            match = self.matcher.match(vector)
             track.votes.append(match.person_id)
+            track.vectors.append(vector)
             track.best_score = max(track.best_score, match.score)
             if track.decide(self.config.vote_required):
-                events.append(Arrived(track.id, track.person_id, now))
+                events.append(self._arrived(track, image, detection, now))
         events.extend(self._expire(now))
         faces = [
             TrackedFace(t.id, t.box, t.decided, t.person_id)
@@ -228,6 +235,13 @@ class VisionPipeline:
         ]
         height, width = image.shape[:2]
         return VisionResult(faces, events, (width, height))
+
+    @staticmethod
+    def _arrived(track: Track, image: Image, detection: Detection, now: float) -> Arrived:
+        if track.person_id is not None:
+            return Arrived(track.id, track.person_id, now)
+        strangers = [v for v, pid in zip(track.vectors, track.votes, strict=True) if pid is None]
+        return Arrived(track.id, None, now, tuple(strangers), face_jpeg(image, detection.box))
 
     def _associate(self, detections: list[Detection], now: float) -> list[tuple[Track, Detection]]:
         pairs = sorted(
@@ -254,7 +268,8 @@ class VisionPipeline:
         for index, det in enumerate(detections):
             if index in used_detections:
                 continue
-            track = Track(self._next_id, det.box, now, deque(maxlen=self.config.vote_window))
+            window = self.config.vote_window
+            track = Track(self._next_id, det.box, now, deque(maxlen=window), deque(maxlen=window))
             self._tracks[track.id] = track
             self._next_id += 1
             matched.append((track, det))
@@ -273,6 +288,7 @@ class VisionPipeline:
         self.matcher = matcher
         for track in self._tracks.values():
             track.votes.clear()
+            track.vectors.clear()
             track.decided, track.person_id, track.best_score = False, None, 0.0
 
 
@@ -280,3 +296,11 @@ def build_matcher(store: Store, config: VisionConfig) -> Matcher:
     return Matcher(
         store.load_embeddings(EMBEDDING_MODEL_ID), config.match_threshold, config.match_margin
     )
+
+
+def face_jpeg(image: Image, box: Box, margin: float = PHOTO_MARGIN) -> bytes:
+    height, width = image.shape[:2]
+    pad_w, pad_h = int(box.w * margin), int(box.h * margin)
+    top, left = max(0, box.y - pad_h), max(0, box.x - pad_w)
+    bottom, right = min(height, box.y + box.h + pad_h), min(width, box.x + box.w + pad_w)
+    return encode_jpeg(image[top:bottom, left:right], quality=90)

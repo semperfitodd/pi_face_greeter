@@ -186,3 +186,7 @@ class Speaker:
 
     def stop(self) -> None:
         self._stop.set()
+
+
+def build_speaker(config: AudioOutConfig, models_path: Path) -> Speaker:
+    return Speaker(Synthesizer(config, models_path), default_player(config))
