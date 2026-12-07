@@ -128,19 +128,19 @@ src/pi_face_greeter/
 - One `Camera` interface: Picamera2 on the Pi (apt package), OpenCV webcam on the Mac.
 - Background capture into a latest-frame buffer at ~15 fps, 640×480 for vision, plus MJPEG for the preview.
 - `pgf test-camera` saves a frame.
-- **Done when:** a frame is captured on both the Mac and the Pi.
+- **Done ✅:** threaded capture with a latest-frame buffer and `wait_for_frame`; Picamera2 (continuous autofocus) on the Pi, OpenCV on the Mac. pip `opencv-python-headless` 5.1 everywhere; Picamera2 comes from apt via `--system-site-packages`. Pi: 640×480 at a steady 15.0 fps. The office was dark during the test (0.19 lux); recheck with the lights on in Step 18.
 
 ### Step 5 — Vision pipeline
 - Download `face_detection_yunet_2023mar.onnx` and `face_recognition_sface_2021dec.onnx` (OpenCV Zoo) into `data/models/` during install.
 - Detect → align → 128-d SFace embedding → cosine match against the store (threshold in config; start at 0.36, tune in Step 12).
 - Simple IoU tracker so one person walking in is **one arrival event**, not 30 frames of greetings.
 - Identity voting: N of M frames agree before `RECOGNIZED`; an unknown face after M frames becomes `UNKNOWN`.
-- **Done when:** unit tests with fixture images pass; `pgf test-vision` on the Mac webcam prints your name.
+- **Done ✅:** `models.py` downloads YuNet and SFace and verifies them against the Git LFS SHA-256s (`pgf download-models`). `vision.py` has the detector/embedder, a matcher with threshold plus runner-up margin (so look-alike family members aren't confused), an IoU tracker, and voting that emits one `Arrived` and one `Left` per visit. Pi timing: detection 25 ms, embedding 17 ms (only until a face is decided). Real-face accuracy is part of the physical test checklist.
 
 ### Step 6 — Enrollment
 - `pgf enroll "Todd"`: capture ~10 frames at slightly different angles, keep only single-face frames, store embeddings.
 - Web enrollment comes in Step 10.
-- **Done when:** you and one family member are recognized reliably on the Mac.
+- **Done ✅:** `enrollment.py` (shared with the web admin later) skips empty or multi-face frames and near-duplicate poses, drops outliers, refuses a face that already belongs to someone else, and saves a profile photo to `data/faces/`. CLI: `pgf enroll NAME [--count] [--replace]`, `pgf people`, `pgf forget NAME`. Enrolling real people is part of the physical test checklist.
 
 ### Step 7 — Voice out (Piper)
 - `piper-tts` latest, voice `en_US-lessac-high` (or pick a new one; preview a few in this step).

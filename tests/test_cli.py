@@ -40,3 +40,24 @@ def test_config_reports_errors(project: Path, capsys: pytest.CaptureFixture[str]
     (project / "config" / "config.yaml").write_text("camera:\n  fps: 0\n")
     assert run(["config"]) == 2
     assert "camera.fps" in capsys.readouterr().err
+
+
+def test_people_and_forget(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from pi_face_greeter.enrollment import photo_path
+    from pi_face_greeter.store import DB_FILENAME, Store
+
+    assert run(["people"]) == 0
+    assert "Nobody enrolled yet" in capsys.readouterr().out
+
+    with Store.open(project / "data" / DB_FILENAME) as store:
+        person = store.add_person("Todd")
+    photo = photo_path(project / "data", person.id)
+    photo.parent.mkdir(parents=True)
+    photo.write_bytes(b"jpeg")
+
+    assert run(["people"]) == 0
+    assert "Todd" in capsys.readouterr().out
+    assert run(["forget", "todd"]) == 0
+    assert not photo.exists()
+    assert run(["forget", "Todd"]) == 1
+    assert "Nobody named" in capsys.readouterr().err

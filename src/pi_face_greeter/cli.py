@@ -10,8 +10,9 @@ import yaml
 from pi_face_greeter import __version__
 from pi_face_greeter.camera import CameraError, Image, encode_jpeg, open_camera
 from pi_face_greeter.config import Config, ConfigError, load_config
+from pi_face_greeter.enrollment import EnrollmentError, Progress, camera_frames, enroll, photo_path
 from pi_face_greeter.models import ALL_MODELS, ModelError, ensure_model, models_dir
-from pi_face_greeter.store import DB_FILENAME, Store
+from pi_face_greeter.store import DB_FILENAME, Store, StoreError
 from pi_face_greeter.vision import (
     EMBEDDING_MODEL_ID,
     Arrived,
@@ -138,6 +139,68 @@ def _test_vision(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
+def _enroll(args: argparse.Namespace, config: Config) -> int:
+    try:
+        model = OpenCVFaceModel(config.vision, models_dir(config.data_path))
+    except ModelError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    last_message = ""
+
+    def show(progress: Progress) -> None:
+        nonlocal last_message
+        if progress.message != last_message or progress.message == "Got it":
+            print(f"[{progress.captured}/{progress.target}] {progress.message}")
+            last_message = progress.message
+
+    print(f"Enrolling {args.name}: look at the camera and slowly turn your head.")
+    try:
+        with open_store(config) as store, open_camera(config.camera) as camera:
+            person, saved = enroll(
+                name=args.name,
+                frames=camera_frames(camera, args.timeout),
+                model=model,
+                store=store,
+                matcher=build_matcher(store, config),
+                data_path=config.data_path,
+                count=args.count,
+                threshold=config.vision.match_threshold,
+                replace=args.replace,
+                on_progress=show,
+            )
+            total = store.count_embeddings(person.id, EMBEDDING_MODEL_ID)
+    except (CameraError, EnrollmentError, StoreError, ValueError) as exc:
+        print(f"Enrollment failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"Enrolled {person.name}: saved {saved} samples ({total} total).")
+    return 0
+
+
+def _list_people(_: argparse.Namespace, config: Config) -> int:
+    with open_store(config) as store:
+        people = store.list_people()
+        if not people:
+            print("Nobody enrolled yet. Run: pgf enroll NAME")
+        for person in people:
+            samples = store.count_embeddings(person.id, EMBEDDING_MODEL_ID)
+            last = store.last_visit(person.id)
+            seen = last.seen_at.astimezone().strftime("%Y-%m-%d %H:%M") if last else "never"
+            print(f"{person.name:<20} {person.status:<8} {samples:>3} samples  last seen {seen}")
+    return 0
+
+
+def _forget(args: argparse.Namespace, config: Config) -> int:
+    with open_store(config) as store:
+        person = store.find_person(args.name)
+        if person is None:
+            print(f"Nobody named {args.name!r}", file=sys.stderr)
+            return 1
+        store.delete_person(person.id)
+    photo_path(config.data_path, person.id).unlink(missing_ok=True)
+    print(f"Forgot {person.name}: face samples, facts, visits, and photo deleted.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pgf", description="Pi Face Greeter")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -158,6 +221,19 @@ def build_parser() -> argparse.ArgumentParser:
     vision = commands.add_parser("test-vision", help="detect and recognize faces live")
     vision.add_argument("--seconds", type=float, default=20.0)
     vision.set_defaults(handler=_test_vision)
+
+    enroll_cmd = commands.add_parser("enroll", help="capture face samples for a person")
+    enroll_cmd.add_argument("name")
+    enroll_cmd.add_argument("--count", type=int, default=10)
+    enroll_cmd.add_argument("--timeout", type=float, default=60.0)
+    enroll_cmd.add_argument("--replace", action="store_true", help="discard earlier samples")
+    enroll_cmd.set_defaults(handler=_enroll)
+
+    commands.add_parser("people", help="list enrolled people").set_defaults(handler=_list_people)
+
+    forget = commands.add_parser("forget", help="delete a person and everything about them")
+    forget.add_argument("name")
+    forget.set_defaults(handler=_forget)
     return parser
 
 
