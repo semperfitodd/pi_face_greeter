@@ -318,7 +318,7 @@ class Orchestrator:
             self.set_state("thinking")
             reply = conversation.reply(utterance.text)
             try:
-                self.speak(reply)
+                self.speak(reply, heard_at=self.monotonic())
             finally:
                 reply.close()
         if not self.someone_present() and not conversation.ended:
@@ -328,7 +328,9 @@ class Orchestrator:
         self.transcript.append({"who": who, "text": text})
         self.bus.publish("transcript", lines=list(self.transcript))
 
-    def speak(self, sentences: Iterable[str], interruptible: bool = True) -> None:
+    def speak(
+        self, sentences: Iterable[str], interruptible: bool = True, heard_at: float | None = None
+    ) -> None:
         """Says each sentence in turn; a tap or the wake word cuts it off with a chime.
 
         The wake word is deaf while the robot says its own name, so it can't interrupt itself.
@@ -343,6 +345,12 @@ class Orchestrator:
             for sentence in sentences:
                 if self._interrupted.is_set():
                     break
+                if heard_at is not None:
+                    logger.info(
+                        "First sentence ready %.2f s after the user stopped talking",
+                        self.monotonic() - heard_at,
+                    )
+                    heard_at = None
                 self.set_state("speaking")
                 self.add_line("bot", sentence)
                 if self.wake and listening:

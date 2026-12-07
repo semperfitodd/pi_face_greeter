@@ -22,7 +22,7 @@ vision:
 
 audio_out:
   device: null             # PipeWire output node name or id; null = default output
-  voice: en_US-lessac-high
+  voice: en_US-lessac-medium   # en_US-lessac-high sounds better but is ~7x slower on the Pi
   length_scale: 1.0        # >1 speaks slower
 
 audio_in:

@@ -1,4 +1,5 @@
 import itertools
+import logging
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
@@ -312,6 +313,15 @@ def test_wake_word_is_deaf_while_the_robot_says_its_own_name(config: Config, sto
     orchestrator.speak(["Hi, I'm Freyja.", "How are you?"])
     assert speaker.said == ["Hi, I'm Freyja.", "How are you?"]
     assert wake.calls == ["disable", "enable", "disable"]
+
+
+def test_reply_latency_is_logged_once(
+    config: Config, store: Store, caplog: pytest.LogCaptureFixture
+) -> None:
+    orchestrator, _, _, _ = build(config, store, [], [])
+    with caplog.at_level(logging.INFO, logger="pi_face_greeter.orchestrator"):
+        orchestrator.speak(["One.", "Two."], heard_at=orchestrator.monotonic())
+    assert sum("after the user stopped talking" in r.message for r in caplog.records) == 1
 
 
 class InterruptingSpeaker(FakeSpeaker):

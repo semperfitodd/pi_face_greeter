@@ -52,6 +52,21 @@ class Voice:
 
 
 VOICES = {
+    "en_US-lessac-medium": Voice(
+        name="en_US-lessac-medium",
+        model=ModelFile(
+            filename="en_US-lessac-medium.onnx",
+            url=f"{PIPER_VOICES}/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
+            sha256="5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f",
+            size=63_201_294,
+        ),
+        config=ModelFile(
+            filename="en_US-lessac-medium.onnx.json",
+            url=f"{PIPER_VOICES}/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json",
+            sha256="efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da181dab690a0",
+            size=4_885,
+        ),
+    ),
     "en_US-lessac-high": Voice(
         name="en_US-lessac-high",
         model=ModelFile(

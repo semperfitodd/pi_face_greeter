@@ -47,7 +47,8 @@ class VisionConfig(Section):
 
 class AudioOutConfig(Section):
     device: str | None = None
-    voice: str = "en_US-lessac-high"
+    voice: str = "en_US-lessac-medium"
+    """en_US-lessac-high sounds a little better but takes about 3 s per sentence on the Pi."""
     length_scale: float = Field(1.0, ge=0.5, le=2.0)
 
 
