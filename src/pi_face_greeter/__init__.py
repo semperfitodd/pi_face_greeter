@@ -1,3 +1,3 @@
-"""Pi Face Greeter application package."""
+from importlib.metadata import version
 
-__version__ = "0.1.0"
+__version__ = version("pi-face-greeter")

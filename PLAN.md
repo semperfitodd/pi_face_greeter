@@ -112,7 +112,7 @@ src/pi_face_greeter/
 - New `pyproject.toml` (uv, Python ≥ 3.13, ruff, pytest, pytest-asyncio), dependency groups: `pi` (picamera2 via system packages), `dev` (opencv-python for Mac).
 - Update GitHub Actions: `astral-sh/setup-uv`, `uv sync`, `ruff check`, `ruff format --check`, `pytest`, Python 3.13.
 - Update `.gitignore` (add `.env`, `*.db`, `data/models/*`).
-- **Done when:** `uv sync && uv run pytest` passes on the Mac (empty test suite plus a smoke import) and CI is green.
+- **Done ✅:** v1 removed (tagged `v1-final`); uv 0.13, Python 3.13, ruff, pytest 9, pytest-asyncio; `pgf --version` smoke test; CI on `setup-uv@v10`.
 
 ### Step 2 — Config and secrets
 - `config.py`: pydantic models for every section (camera, vision, audio, brain, ui, logging). Load `config/config.yaml` and `.env`.

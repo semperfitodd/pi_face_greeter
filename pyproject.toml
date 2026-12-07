@@ -1,58 +1,34 @@
-[build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
-
 [project]
 name = "pi-face-greeter"
-version = "0.1.0"
-description = "Raspberry Pi face recognition greeter"
+version = "2.0.0.dev0"
+description = "Raspberry Pi robot face that recognizes people, greets them by name, and chats"
 readme = "README.md"
-requires-python = ">=3.11"
-dependencies = [
-    "PyYAML>=6.0.2",
-    "numpy>=1.26,<2",
-    "Pillow>=12.1.1",
-    "kivy>=2.3.1,<3",
-]
-
-[project.optional-dependencies]
-dev = [
-    "pytest>=8.3",
-    "pytest-mock>=3.14",
-    "opencv-python>=4.10",
-]
-recognition = [
-    "face_recognition>=1.3.0",
-]
-voice = [
-    "piper-tts>=1.3.0,<2",
-]
-stt = [
-    "faster-whisper>=1.1,<2",
-    "onnxruntime>=1.16,<2",
-    "openwakeword>=0.6,<1",
-]
+requires-python = ">=3.13"
+dependencies = []
 
 [project.scripts]
-pi-face-greeter = "pi_face_greeter.main:main"
-pi-face-greeter-validate-step1 = "pi_face_greeter.validate_step1:main"
-pi-face-greeter-validate-motion = "pi_face_greeter.validate_motion:main"
-pi-face-greeter-enroll = "pi_face_greeter.enroll:main"
-pi-face-greeter-greet-once = "pi_face_greeter.greet_once:main"
-pi-face-greeter-test-camera = "pi_face_greeter.cli:test_camera"
-pi-face-greeter-test-tts = "pi_face_greeter.cli:test_tts"
-pi-face-greeter-test-pir = "pi_face_greeter.cli:test_pir"
-pi-face-greeter-test-ollama = "pi_face_greeter.cli:test_ollama"
-pi-face-greeter-test-stt = "pi_face_greeter.cli:test_stt"
-pi-face-greeter-test-vad = "pi_face_greeter.cli:test_vad"
-pi-face-greeter-test-wake = "pi_face_greeter.cli:test_wake"
-pi-face-greeter-app = "pi_face_greeter.app.main:main"
+pgf = "pi_face_greeter.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = [
-    "hardware: requires Raspberry Pi hardware",
-]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["hardware: requires Raspberry Pi hardware"]

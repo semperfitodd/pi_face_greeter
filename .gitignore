@@ -1,3 +1,4 @@
+# Python
 .venv/
 __pycache__/
 *.py[cod]
@@ -5,25 +6,16 @@ __pycache__/
 dist/
 build/
 .pytest_cache/
-.mypy_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 
-# Runtime data (keep directory structure via .gitkeep)
-data/captured/*
-!data/captured/.gitkeep
-data/logs/*
-!data/logs/.gitkeep
-data/debug/*
-!data/debug/.gitkeep
-data/known_faces/**/*
-!data/known_faces/.gitkeep
-data/voices/*
-!data/voices/.gitkeep
-data/models/*
-!data/models/.gitkeep
-data/people_memory/*
-!data/people_memory/.gitkeep
+# Secrets and local config
+.env
+
+# Runtime data: models, voices, database, logs, people memory
+data/*
+!data/.gitkeep
 
 # Editor / OS
 .DS_Store
