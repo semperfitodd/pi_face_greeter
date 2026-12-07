@@ -133,6 +133,9 @@ class Orchestrator:
         self._strangers: dict[int, Arrived] = {}
         self._last_face_at = -1e9
         self._names: dict[int, str] = {}
+        self._conversing = threading.Event()
+        self._speaking = threading.Event()
+        self._interrupted = threading.Event()
         self.refresh_people()
 
     def refresh_people(self) -> None:
@@ -175,7 +178,15 @@ class Orchestrator:
                 self.events.put(event)
 
     def request_talk(self) -> None:
-        self.events.put(TalkRequest())
+        """A tap or the wake word: start talking when idle, cut the robot off mid-sentence."""
+        if self._speaking.is_set():
+            self.interrupt()
+        elif not self._conversing.is_set():
+            self.events.put(TalkRequest())
+
+    def interrupt(self) -> None:
+        self._interrupted.set()
+        self.speaker.stop()
 
     def stop(self) -> None:
         self.events.put(Stop())
@@ -270,6 +281,16 @@ class Orchestrator:
     def converse(
         self, person: Person | None, stranger: Arrived | None, greeting: str | None
     ) -> None:
+        self._conversing.set()
+        try:
+            self._converse(person, stranger, greeting)
+        finally:
+            self._conversing.clear()
+            self.set_state("idle")
+
+    def _converse(
+        self, person: Person | None, stranger: Arrived | None, greeting: str | None
+    ) -> None:
         self.transcript.clear()
         context = build_context(self.store, person, self.clock(), greeting)
         learn = (lambda name: self.save_stranger(stranger, name)) if stranger else None
@@ -292,29 +313,46 @@ class Orchestrator:
             silences = 0
             self.add_line("user", utterance.text)
             self.set_state("thinking")
-            self.speak(conversation.reply(utterance.text))
+            reply = conversation.reply(utterance.text)
+            try:
+                self.speak(reply)
+            finally:
+                reply.close()
         if not self.someone_present() and not conversation.ended:
-            self.speak([GOODBYE])
-        self.set_state("idle")
+            self.speak([GOODBYE], interruptible=False)
 
     def add_line(self, who: str, text: str) -> None:
         self.transcript.append({"who": who, "text": text})
         self.bus.publish("transcript", lines=list(self.transcript))
 
-    def speak(self, sentences: Iterable[str]) -> None:
+    def speak(self, sentences: Iterable[str], interruptible: bool = True) -> None:
+        """Says each sentence in turn; a tap or the wake word cuts it off with a chime."""
+        self._interrupted.clear()
+        if interruptible:
+            self._speaking.set()
+            if self.wake and self.config.wake.while_speaking:
+                self.wake.enable()
         if self.microphone:
             self.microphone.mute()
         try:
             for sentence in sentences:
+                if self._interrupted.is_set():
+                    break
                 self.set_state("speaking")
                 self.add_line("bot", sentence)
                 if not self.speaker.say(sentence, lambda v: self.bus.publish("mouth", level=v)):
                     break
         finally:
+            self._speaking.clear()
+            if self.wake:
+                self.wake.disable()
             self.bus.publish("mouth", level=0.0)
             if self.microphone:
                 time.sleep(ECHO_TAIL_SECONDS)
                 self.microphone.unmute()
+        if self._interrupted.is_set():
+            logger.info("Cut off by the listener")
+            self.speaker.chime()
 
 
 class VisionLoop:
@@ -420,7 +458,7 @@ async def run_robot(config: Config) -> None:
                 logger.warning("Wake word off: %s", exc)
             else:
                 orchestrator.wake = WakeWord(model, config.wake, woke)
-                microphone.subscribe(orchestrator.wake.feed)
+                microphone.subscribe(orchestrator.wake.feed, while_muted=True)
         vision = VisionLoop(
             camera,
             VisionPipeline(

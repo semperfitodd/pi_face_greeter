@@ -211,6 +211,7 @@ src/pi_face_greeter/
 - Switch the mic from half duplex to full duplex: VAD keeps running while the robot speaks; real speech stops TTS playback and cancels the in-flight Claude stream.
 - Fall back to half duplex automatically if no echo-cancelling device is detected.
 - **Done when:** you can say "stop" or start a new question mid-sentence and it yields within ~300 ms.
+- **Done ✅ (wake-word interrupt needs a physical test):** tested software echo cancellation (PipeWire `module-echo-cancel`, WebRTC) on the Pi first. It cut fan noise by about 27 dB but left enough echo that Moonshine heard phantom phrases while the robot spoke, and it garbled real speech ("Can you tell me what the weather…" came out wrong), so it was dropped and listening stays half duplex. Barge-in is a tap on the face or the wake word while the robot talks (`wake.while_speaking`): playback stops, the Claude stream is closed, history keeps only what was said plus "[cut off by the user]", a chime plays, and it listens again. A full-duplex "say stop" waits for an echo-cancelling speakerphone.
 
 ### Step 16 — Hailo AI HAT+ acceleration
 - **Hardware:** Raspberry Pi AI HAT+ (Hailo-8L 13 TOPS is plenty; Hailo-8 26 TOPS for headroom) on the Pi 5 PCIe connector. Check clearance with the active cooler and the DSI ribbon.

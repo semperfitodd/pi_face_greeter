@@ -268,3 +268,25 @@ def test_owner_name_in_system_prompt(store: Store) -> None:
     client = FakeClient([response(text("Hi."))])
     list(converse(client, store, owner_name="Todd").reply("hi"))
     assert "Todd's office" in client.requests[0]["system"][0]["text"]
+
+
+def test_cutting_a_reply_short_keeps_only_what_was_said(store: Store) -> None:
+    client = FakeClient(
+        [
+            response(text("Once upon a time there was a robot. It lived in an office.")),
+            response(text("Okay!")),
+        ]
+    )
+    conversation = converse(client, store)
+    reply = conversation.reply("tell me a story")
+    assert next(reply) == "Once upon a time there was a robot."
+    reply.close()
+    assert conversation.messages == [
+        {"role": "user", "content": "tell me a story"},
+        {
+            "role": "assistant",
+            "content": "Once upon a time there was a robot. [cut off by the user]",
+        },
+    ]
+    assert list(conversation.reply("stop")) == ["Okay!"]
+    assert [m["role"] for m in conversation.messages] == ["user", "assistant"] * 2

@@ -301,5 +301,58 @@ def test_wake_word_listens_only_while_idle(config: Config, store: Store) -> None
     assert wake.idle.acquire(timeout=5)
     orchestrator.events.put(Stop())
     worker.join(5)
-    assert wake.calls == ["enable", "disable", "enable", "disable"]
+    assert wake.calls == ["enable", "disable", "enable", "disable", "enable", "disable"]
     assert speaker.said == ["Yes?"]
+
+
+class InterruptingSpeaker(FakeSpeaker):
+    """Plays along until `cut_at` is said, then gets cut off the way a tap would."""
+
+    def __init__(self, orchestrator_ref: list[Orchestrator], cut_at: str) -> None:
+        super().__init__()
+        self.ref = orchestrator_ref
+        self.cut_at = cut_at
+        self.stopped = False
+
+    def say(self, text: str, on_level: Callable[[float], None] = lambda _: None) -> bool:
+        super().say(text, on_level)
+        if text == self.cut_at:
+            self.ref[0].request_talk()
+        return not self.stopped
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+def test_tap_while_speaking_cuts_the_robot_off(config: Config, store: Store) -> None:
+    ava = store.add_person("Ava")
+    client = FakeClient(
+        [
+            response(text("Hi Ava!")),
+            response(text("Let me tell you a long story. It starts long ago, far away.")),
+            response(text("Sure, what is it?")),
+        ]
+    )
+    orchestrator, _, _, _ = build(config, store, [], ["tell me a story", "wait, a question"])
+    orchestrator.brain = Brain(config.brain, None, client)
+    speaker = InterruptingSpeaker([orchestrator], "Let me tell you a long story.")
+    orchestrator.speaker = speaker
+    see(orchestrator, ava.id)
+    orchestrator.handle(Arrived(0, ava.id, 1.0))
+    assert speaker.said == ["Hi Ava!", "Let me tell you a long story.", "Sure, what is it?"]
+    assert speaker.chimes == 1
+    assert orchestrator.events.empty()
+    assert "Let me tell you a long story. [cut off by the user]" in str(
+        client.requests[-1]["messages"]
+    )
+
+
+def test_tap_while_listening_does_not_queue_another_chat(config: Config, store: Store) -> None:
+    ava = store.add_person("Ava")
+    orchestrator, _, listener, _ = build(config, store, [response(text("Hi Ava!"))], [])
+    listener.on_listen = orchestrator.request_talk
+    see(orchestrator, ava.id)
+    orchestrator.handle(Arrived(0, ava.id, 1.0))
+    assert orchestrator.events.empty()
+    orchestrator.request_talk()
+    assert isinstance(orchestrator.events.get_nowait(), TalkRequest)

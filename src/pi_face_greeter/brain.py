@@ -158,7 +158,30 @@ class Conversation:
         }
 
     def reply(self, user_text: str) -> Iterator[str]:
-        """Speakable sentences answering `user_text`; tools run in between."""
+        """Speakable sentences answering `user_text`; tools run in between.
+
+        Closing it early (the user cut the robot off) keeps only what was actually said.
+        """
+        start = len(self.messages)
+        said: list[str] = []
+        answer = self._answer(user_text)
+        try:
+            for sentence in answer:
+                said.append(sentence)
+                yield sentence
+        except GeneratorExit:
+            if len(self.messages) > start:
+                del self.messages[start:]
+                spoken = " ".join(said)
+                self.messages += [
+                    {"role": "user", "content": user_text},
+                    {"role": "assistant", "content": f"{spoken} [cut off by the user]".strip()},
+                ]
+            raise
+        finally:
+            answer.close()
+
+    def _answer(self, user_text: str) -> Iterator[str]:
         if self.ended:
             return
         if self.client is None:

@@ -44,14 +44,15 @@ def level(samples: Samples) -> float:
 class Microphone:
     """Reads 100 ms chunks from `pw-cat --record` and hands them to subscribers.
 
-    While muted (the robot is talking) chunks are dropped so it never hears itself.
+    While muted (the robot is talking) chunks only reach subscribers that asked for them,
+    so speech recognition never hears the robot itself.
     """
 
     def __init__(self, target: str | None) -> None:
         self._target = target
         self._process: subprocess.Popen[bytes] | None = None
         self._thread: threading.Thread | None = None
-        self._subscribers: list[ChunkCallback] = []
+        self._subscribers: list[tuple[ChunkCallback, bool]] = []
         self._lock = threading.Lock()
         self._muted = threading.Event()
         self._stopping = threading.Event()
@@ -111,14 +112,17 @@ class Microphone:
     def unmute(self) -> None:
         self._muted.clear()
 
-    def subscribe(self, callback: ChunkCallback) -> Callable[[], None]:
+    def subscribe(
+        self, callback: ChunkCallback, *, while_muted: bool = False
+    ) -> Callable[[], None]:
+        entry = (callback, while_muted)
         with self._lock:
-            self._subscribers.append(callback)
+            self._subscribers.append(entry)
 
         def unsubscribe() -> None:
             with self._lock:
-                if callback in self._subscribers:
-                    self._subscribers.remove(callback)
+                if entry in self._subscribers:
+                    self._subscribers.remove(entry)
 
         return unsubscribe
 
@@ -128,12 +132,14 @@ class Microphone:
         size = CHUNK_SAMPLES * 2
         while raw := stdout.read(size):
             self.last_chunk_at = time.monotonic()
-            if self._muted.is_set():
+            muted = self._muted.is_set()
+            with self._lock:
+                subscribers = [cb for cb, always in self._subscribers if always or not muted]
+            if not subscribers:
                 continue
             samples = to_float(raw)
-            self.level = level(samples)
-            with self._lock:
-                subscribers = list(self._subscribers)
+            if not muted:
+                self.level = level(samples)
             for callback in subscribers:
                 try:
                     callback(samples)

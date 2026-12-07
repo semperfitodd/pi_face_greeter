@@ -64,6 +64,8 @@ class WakeConfig(Section):
     """A stock name (hey_jarvis) or an .onnx file in data/models; null turns the wake word off."""
     threshold: float = Field(0.5, gt=0, lt=1)
     cooldown_seconds: float = Field(2.0, ge=0)
+    while_speaking: bool = True
+    """Also listen for the wake word while the robot talks, so it can be interrupted."""
 
 
 class BrainConfig(Section):

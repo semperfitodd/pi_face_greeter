@@ -106,6 +106,18 @@ def test_muted_chunks_are_dropped(fake_pwcat: dict[str, Any]) -> None:
     assert mic.level == 0.0
 
 
+def test_wake_word_can_hear_while_muted(fake_pwcat: dict[str, Any]) -> None:
+    fake_pwcat["data"] = chunk_bytes(1000, 2)
+    always: list[Samples] = []
+    mic = Microphone(None)
+    mic.subscribe(always.append, while_muted=True)
+    mic.mute()
+    with mic:
+        run_until_drained(mic)
+    assert len(always) == 2
+    assert mic.level == 0.0
+
+
 def test_unsubscribe_and_failing_subscriber(fake_pwcat: dict[str, Any]) -> None:
     fake_pwcat["data"] = chunk_bytes(500, 2)
     good: list[Samples] = []
