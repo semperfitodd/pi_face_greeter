@@ -44,6 +44,7 @@ from pi_face_greeter.vision import (
     VisionPipeline,
     build_matcher,
 )
+from pi_face_greeter.wake import WakeWord, WakeWordModel
 from pi_face_greeter.weather import WHEN, build_weather
 
 Handler = Callable[[argparse.Namespace, Config], int]
@@ -86,7 +87,7 @@ def _test_camera(args: argparse.Namespace, config: Config) -> int:
 def _download_models(_: argparse.Namespace, config: Config) -> int:
     directory = models_dir(config.data_path)
     try:
-        for model in required_models(config.audio_out.voice):
+        for model in required_models(config.audio_out.voice, config.wake.model):
             print(f"{model.filename}: {ensure_model(model, directory)}")
         stt_path = download_stt_model(config.audio_in, directory)
         print(f"moonshine {config.audio_in.stt_model}: {stt_path}")
@@ -324,6 +325,34 @@ def _chat(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
+def _test_wake(args: argparse.Namespace, config: Config) -> int:
+    """Print every wake word detection from the live mic, to tune the threshold."""
+    if not config.wake.model:
+        print("The wake word is off (wake.model is null).", file=sys.stderr)
+        return 1
+    try:
+        model = WakeWordModel(config.wake, models_dir(config.data_path))
+        with Microphone(config.audio_in.device) as microphone:
+            hits = 0
+
+            def woke(score: float) -> None:
+                nonlocal hits
+                hits += 1
+                print(f"Heard {config.wake.model} (score {score:.2f})")
+                wake.enable()
+
+            wake = WakeWord(model, config.wake, woke)
+            microphone.subscribe(wake.feed)
+            wake.enable()
+            print(f"Say the wake word; listening for {args.seconds:.0f} s...")
+            time.sleep(args.seconds)
+    except (AudioInError, ModelError) as exc:
+        print(f"Wake test failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"{hits} detection(s).")
+    return 0
+
+
 def _test_info(_: argparse.Namespace, config: Config) -> int:
     """Print what the weather and calendar tools would tell Claude."""
     now = datetime.now(UTC)
@@ -422,6 +451,10 @@ def build_parser() -> argparse.ArgumentParser:
     audio = commands.add_parser("test-audio", help="speak a phrase and transcribe it via the mic")
     audio.add_argument("--phrase", default="The quick brown fox jumps over the lazy dog.")
     audio.set_defaults(handler=_test_audio)
+
+    wake = commands.add_parser("test-wake", help="print wake word detections from the mic")
+    wake.add_argument("--seconds", type=float, default=30.0)
+    wake.set_defaults(handler=_test_wake)
 
     info = commands.add_parser("test-info", help="print the weather and calendar tool output")
     info.set_defaults(handler=_test_info)

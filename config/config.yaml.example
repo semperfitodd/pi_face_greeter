@@ -32,6 +32,11 @@ audio_in:
   start_timeout_seconds: 6.0
   max_utterance_seconds: 15.0
 
+wake:
+  model: hey_jarvis        # stock model, or a trained file in data/models such as hey_freyja.onnx; null = off
+  threshold: 0.5           # higher = fewer false triggers, but needs clearer speech
+  cooldown_seconds: 2.0
+
 brain:
   assistant_name: Freyja
   owner_name: null         # whose office this is, e.g. Todd

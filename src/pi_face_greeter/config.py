@@ -59,6 +59,13 @@ class AudioInConfig(Section):
     max_utterance_seconds: float = Field(15.0, gt=0)
 
 
+class WakeConfig(Section):
+    model: str | None = "hey_jarvis"
+    """A stock name (hey_jarvis) or an .onnx file in data/models; null turns the wake word off."""
+    threshold: float = Field(0.5, gt=0, lt=1)
+    cooldown_seconds: float = Field(2.0, ge=0)
+
+
 class BrainConfig(Section):
     assistant_name: str = Field("Freyja", min_length=1)
     owner_name: str | None = None
@@ -117,6 +124,7 @@ class Config(Section):
     vision: VisionConfig = VisionConfig()
     audio_out: AudioOutConfig = AudioOutConfig()
     audio_in: AudioInConfig = AudioInConfig()
+    wake: WakeConfig = WakeConfig()
     brain: BrainConfig = BrainConfig()
     greeter: GreeterConfig = GreeterConfig()
     weather: WeatherConfig = WeatherConfig()

@@ -69,7 +69,31 @@ VOICES = {
     ),
 }
 
+OPENWAKEWORD = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1"
+MELSPECTROGRAM = ModelFile(
+    filename="melspectrogram.onnx",
+    url=f"{OPENWAKEWORD}/melspectrogram.onnx",
+    sha256="ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f",
+    size=1_087_958,
+)
+SPEECH_EMBEDDING = ModelFile(
+    filename="embedding_model.onnx",
+    url=f"{OPENWAKEWORD}/embedding_model.onnx",
+    sha256="70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f",
+    size=1_326_578,
+)
+WAKE_WORDS = {
+    "hey_jarvis": ModelFile(
+        filename="hey_jarvis_v0.1.onnx",
+        url=f"{OPENWAKEWORD}/hey_jarvis_v0.1.onnx",
+        sha256="94a13cfe60075b132f6a472e7e462e8123ee70861bc3fb58434a73712ee0d2cb",
+        size=1_271_370,
+    ),
+}
+"""Stock models; a custom one (e.g. hey_freyja.onnx) is a file you put in data/models."""
+
 FACE_MODELS = (YUNET, SFACE)
+WAKE_FEATURES = (MELSPECTROGRAM, SPEECH_EMBEDDING)
 
 
 def voice(name: str) -> Voice:
@@ -78,9 +102,10 @@ def voice(name: str) -> Voice:
     return VOICES[name]
 
 
-def required_models(voice_name: str) -> tuple[ModelFile, ...]:
+def required_models(voice_name: str, wake_word: str | None) -> tuple[ModelFile, ...]:
     selected = voice(voice_name)
-    return (*FACE_MODELS, selected.model, selected.config)
+    stock_wake = (WAKE_WORDS[wake_word],) if wake_word in WAKE_WORDS else ()
+    return (*FACE_MODELS, selected.model, selected.config, *WAKE_FEATURES, *stock_wake)
 
 
 def models_dir(data_path: Path) -> Path:

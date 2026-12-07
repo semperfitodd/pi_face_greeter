@@ -20,7 +20,7 @@ from pi_face_greeter.enrollment import Enroller, photo_path
 from pi_face_greeter.events import EventBus
 from pi_face_greeter.fetch import HttpError
 from pi_face_greeter.gcal import Calendar, CalendarError, build_calendar
-from pi_face_greeter.models import models_dir
+from pi_face_greeter.models import ModelError, models_dir
 from pi_face_greeter.store import DB_FILENAME, DuplicateNameError, Person, Store
 from pi_face_greeter.tools import conversation_tools, info_tools, is_owner
 from pi_face_greeter.vision import (
@@ -32,6 +32,7 @@ from pi_face_greeter.vision import (
     VisionResult,
     build_matcher,
 )
+from pi_face_greeter.wake import WakeWord, WakeWordModel
 from pi_face_greeter.weather import Weather, build_weather
 from pi_face_greeter.web import Services, create_app, serve
 
@@ -120,6 +121,7 @@ class Orchestrator:
         self.busy = busy
         self.weather = weather
         self.calendar = calendar
+        self.wake: WakeWord | None = None
         self.clock = clock
         self.monotonic = monotonic
         self.events: queue.Queue[WorkerEvent] = queue.Queue()
@@ -192,7 +194,11 @@ class Orchestrator:
     def run(self) -> None:
         self.set_state("idle")
         while True:
+            if self.wake and self.events.empty():
+                self.wake.enable()
             event = self.events.get()
+            if self.wake:
+                self.wake.disable()
             if isinstance(event, Stop):
                 return
             try:
@@ -402,6 +408,19 @@ async def run_robot(config: Config) -> None:
             weather=build_weather(config.weather),
             calendar=build_calendar(config),
         )
+        if config.wake.model:
+
+            def woke(score: float) -> None:
+                logger.info("Wake word heard (score %.2f)", score)
+                orchestrator.request_talk()
+
+            try:
+                model = WakeWordModel(config.wake, models)
+            except ModelError as exc:
+                logger.warning("Wake word off: %s", exc)
+            else:
+                orchestrator.wake = WakeWord(model, config.wake, woke)
+                microphone.subscribe(orchestrator.wake.feed)
         vision = VisionLoop(
             camera,
             VisionPipeline(

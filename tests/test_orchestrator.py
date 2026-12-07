@@ -273,3 +273,33 @@ def test_vision_loop_reports_and_reloads(config: Config, store: Store) -> None:
         thread.join(5)
     assert pipeline.matcher is not empty
     assert results[0].faces == []
+
+
+class FakeWake:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.idle = threading.Semaphore(0)
+
+    def enable(self) -> None:
+        self.calls.append("enable")
+        self.idle.release()
+
+    def disable(self) -> None:
+        self.calls.append("disable")
+
+
+def test_wake_word_listens_only_while_idle(config: Config, store: Store) -> None:
+    ava = store.add_person("Ava")
+    orchestrator, speaker, _, _ = build(config, store, [response(text("Yes?"))], ["hi"])
+    wake = FakeWake()
+    orchestrator.wake = wake  # type: ignore[assignment]
+    see(orchestrator, ava.id)
+    worker = threading.Thread(target=orchestrator.run)
+    worker.start()
+    assert wake.idle.acquire(timeout=5)
+    orchestrator.request_talk()
+    assert wake.idle.acquire(timeout=5)
+    orchestrator.events.put(Stop())
+    worker.join(5)
+    assert wake.calls == ["enable", "disable", "enable", "disable"]
+    assert speaker.said == ["Yes?"]
