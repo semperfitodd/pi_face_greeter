@@ -1,0 +1,47 @@
+# Copy to config/config.yaml and change only what you need; omitted keys use these defaults.
+
+data_dir: data
+
+camera:
+  backend: auto            # auto | picamera2 | opencv
+  device_index: 0          # opencv webcam index
+  width: 640
+  height: 480
+  fps: 15
+
+vision:
+  detect_score_threshold: 0.8
+  match_threshold: 0.36    # SFace cosine similarity; higher = stricter
+  min_face_px: 60
+  vote_window: 8           # frames considered per identity decision
+  vote_required: 5         # frames that must agree before greeting
+
+audio_out:
+  alsa_device: null        # null = first USB playback card, e.g. "plughw:3,0"
+  voice: en_US-lessac-high
+  length_scale: 1.0        # >1 speaks slower
+
+audio_in:
+  alsa_device: null        # null = first USB capture card, e.g. "plughw:2,0"
+  silence_seconds: 0.8
+  start_timeout_seconds: 6.0
+  max_utterance_seconds: 15.0
+
+brain:
+  assistant_name: Freyja
+  model: claude-haiku-5-5
+  effort: low              # low | medium | high | xhigh | max
+  max_tokens: 1024
+  timeout_seconds: 15.0
+  max_turns: 12
+
+greeter:
+  cooldown_seconds: 1800   # after a greeting, only wave at the same person for this long
+  presence_grace_seconds: 8.0
+
+web:
+  host: 0.0.0.0
+  port: 8000
+
+logging:
+  level: INFO              # DEBUG | INFO | WARNING | ERROR

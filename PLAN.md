@@ -117,7 +117,7 @@ src/pi_face_greeter/
 ### Step 2 — Config and secrets
 - `config.py`: pydantic models for every section (camera, vision, audio, brain, ui, logging). Load `config/config.yaml` and `.env`.
 - `.env.example` with `ANTHROPIC_API_KEY=` and `ADMIN_PIN=`.
-- **Done when:** invalid config fails with a clear message; tests cover defaults and validation.
+- **Done ✅:** `config.py` (pydantic 2.14, pydantic-settings 2.16, typo-proof `extra=forbid`); `config/config.yaml` is gitignored with `config/config.yaml.example` committed (a test keeps it in sync with the defaults); `pgf config` prints the effective config with secrets shown only as set/not set. Brain defaults: `claude-haiku-5-5`, effort `low`, no temperature (the API rejects it).
 
 ### Step 3 — Storage (SQLite)
 - Tables: `people(id, name, greeting, cooldown_s, created_at)`, `face_embeddings(person_id, vector BLOB, source_photo)`, `facts(person_id, text, created_at)`, `visits(person_id, seen_at)`.

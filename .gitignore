@@ -22,3 +22,6 @@ data/*
 .idea/
 .vscode/
 *.swp
+
+# Local config (copy from config/config.yaml.example)
+config/config.yaml

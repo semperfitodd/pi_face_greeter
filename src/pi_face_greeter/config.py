@@ -1,0 +1,154 @@
+import os
+from pathlib import Path
+from typing import Any, Literal, Self
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+CONFIG_RELATIVE_PATH = Path("config") / "config.yaml"
+ENV_FILENAME = ".env"
+RESERVED_KEYS = frozenset({"root", "secrets"})
+
+
+class ConfigError(Exception):
+    pass
+
+
+class Section(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class CameraConfig(Section):
+    backend: Literal["auto", "picamera2", "opencv"] = "auto"
+    device_index: int = Field(0, ge=0)
+    width: int = Field(640, ge=160)
+    height: int = Field(480, ge=120)
+    fps: int = Field(15, ge=1, le=60)
+
+
+class VisionConfig(Section):
+    detect_score_threshold: float = Field(0.8, gt=0, lt=1)
+    match_threshold: float = Field(0.36, gt=0, lt=1)
+    min_face_px: int = Field(60, ge=20)
+    vote_window: int = Field(8, ge=1)
+    vote_required: int = Field(5, ge=1)
+
+    @model_validator(mode="after")
+    def _vote_required_fits_window(self) -> Self:
+        if self.vote_required > self.vote_window:
+            raise ValueError("vote_required must be <= vote_window")
+        return self
+
+
+class AudioOutConfig(Section):
+    alsa_device: str | None = None
+    voice: str = "en_US-lessac-high"
+    length_scale: float = Field(1.0, ge=0.5, le=2.0)
+
+
+class AudioInConfig(Section):
+    alsa_device: str | None = None
+    silence_seconds: float = Field(0.8, gt=0, le=5)
+    start_timeout_seconds: float = Field(6.0, gt=0)
+    max_utterance_seconds: float = Field(15.0, gt=0)
+
+
+class BrainConfig(Section):
+    assistant_name: str = Field("Freyja", min_length=1)
+    model: str = "claude-haiku-5-5"
+    effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
+    max_tokens: int = Field(1024, ge=64)
+    timeout_seconds: float = Field(15.0, gt=0)
+    max_turns: int = Field(12, ge=1)
+
+
+class GreeterConfig(Section):
+    cooldown_seconds: int = Field(1800, ge=0)
+    presence_grace_seconds: float = Field(8.0, gt=0)
+
+
+class WebConfig(Section):
+    host: str = "0.0.0.0"
+    port: int = Field(8000, ge=1, le=65535)
+
+
+class LoggingConfig(Section):
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+
+class Secrets(BaseSettings):
+    model_config = SettingsConfigDict(extra="ignore", frozen=True)
+
+    anthropic_api_key: SecretStr | None = None
+    admin_pin: SecretStr | None = None
+
+
+class Config(Section):
+    root: Path
+    secrets: Secrets
+    data_dir: Path = Path("data")
+    camera: CameraConfig = CameraConfig()
+    vision: VisionConfig = VisionConfig()
+    audio_out: AudioOutConfig = AudioOutConfig()
+    audio_in: AudioInConfig = AudioInConfig()
+    brain: BrainConfig = BrainConfig()
+    greeter: GreeterConfig = GreeterConfig()
+    web: WebConfig = WebConfig()
+    logging: LoggingConfig = LoggingConfig()
+
+    @property
+    def data_path(self) -> Path:
+        return self.data_dir if self.data_dir.is_absolute() else self.root / self.data_dir
+
+    def public_dict(self) -> dict[str, Any]:
+        """Effective config with secrets reduced to set/not set, safe to print or log."""
+        data = self.model_dump(mode="json", exclude={"secrets"})
+        data["secrets"] = {
+            name: "set" if getattr(self.secrets, name) else "not set"
+            for name in Secrets.model_fields
+        }
+        return data
+
+
+def project_root() -> Path:
+    return Path(os.environ.get("PGF_ROOT", Path.cwd())).resolve()
+
+
+def _format_validation_error(source: str, error: ValidationError) -> str:
+    lines = [f"{source}: invalid configuration"]
+    for item in error.errors():
+        location = ".".join(str(part) for part in item["loc"]) or "(top level)"
+        lines.append(f"  {location}: {item['msg']}")
+    return "\n".join(lines)
+
+
+def _read_yaml(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    try:
+        raw = yaml.safe_load(path.read_text())
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{path}: invalid YAML: {exc}") from exc
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path}: top level must be a mapping")
+    reserved = RESERVED_KEYS & raw.keys()
+    if reserved:
+        raise ConfigError(f"{path}: reserved keys not allowed: {', '.join(sorted(reserved))}")
+    return raw
+
+
+def load_config(root: Path | None = None) -> Config:
+    root = (root or project_root()).resolve()
+    config_path = root / CONFIG_RELATIVE_PATH
+    raw = _read_yaml(config_path)
+    try:
+        secrets = Secrets(_env_file=root / ENV_FILENAME)
+    except ValidationError as exc:
+        raise ConfigError(_format_validation_error(ENV_FILENAME, exc)) from exc
+    try:
+        return Config(root=root, secrets=secrets, **raw)
+    except ValidationError as exc:
+        raise ConfigError(_format_validation_error(str(CONFIG_RELATIVE_PATH), exc)) from exc
