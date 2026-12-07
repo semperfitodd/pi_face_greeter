@@ -115,6 +115,8 @@ class WakeWord:
         self._quiet_until = 0.0
 
     def enable(self) -> None:
+        if self._enabled.is_set():
+            return
         with self._lock:
             self._model.reset()
         self._enabled.set()

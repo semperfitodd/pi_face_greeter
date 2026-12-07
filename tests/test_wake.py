@@ -58,6 +58,14 @@ def test_wake_word_only_listens_while_enabled() -> None:
     assert model.calls == 1, "a hit disables listening until the next enable()"
 
 
+def test_enabling_again_keeps_the_audio_context() -> None:
+    model = ScriptedModel([0.1])
+    wake = WakeWord(model, WakeConfig(), lambda _: None)  # type: ignore[arg-type]
+    wake.enable()
+    wake.enable()
+    assert model.resets == 1
+
+
 def test_wake_word_threshold_and_cooldown() -> None:
     clock = Clock()
     model = ScriptedModel([0.3, 0.8, 0.8, 0.8])

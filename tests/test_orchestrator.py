@@ -305,6 +305,15 @@ def test_wake_word_listens_only_while_idle(config: Config, store: Store) -> None
     assert speaker.said == ["Yes?"]
 
 
+def test_wake_word_is_deaf_while_the_robot_says_its_own_name(config: Config, store: Store) -> None:
+    orchestrator, speaker, _, _ = build(config, store, [], [])
+    wake = FakeWake()
+    orchestrator.wake = wake  # type: ignore[assignment]
+    orchestrator.speak(["Hi, I'm Freyja.", "How are you?"])
+    assert speaker.said == ["Hi, I'm Freyja.", "How are you?"]
+    assert wake.calls == ["disable", "enable", "disable"]
+
+
 class InterruptingSpeaker(FakeSpeaker):
     """Plays along until `cut_at` is said, then gets cut off the way a tap would."""
 

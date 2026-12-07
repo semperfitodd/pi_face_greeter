@@ -192,6 +192,9 @@ class Orchestrator:
         self.events.put(Stop())
         self.speaker.stop()
 
+    def _names_self(self, sentence: str) -> bool:
+        return self.config.brain.assistant_name.casefold() in sentence.casefold()
+
     def someone_present(self) -> bool:
         grace = self.config.greeter.presence_grace_seconds
         return self.monotonic() - self._last_face_at <= grace
@@ -326,12 +329,14 @@ class Orchestrator:
         self.bus.publish("transcript", lines=list(self.transcript))
 
     def speak(self, sentences: Iterable[str], interruptible: bool = True) -> None:
-        """Says each sentence in turn; a tap or the wake word cuts it off with a chime."""
+        """Says each sentence in turn; a tap or the wake word cuts it off with a chime.
+
+        The wake word is deaf while the robot says its own name, so it can't interrupt itself.
+        """
         self._interrupted.clear()
+        listening = interruptible and self.wake is not None and self.config.wake.while_speaking
         if interruptible:
             self._speaking.set()
-            if self.wake and self.config.wake.while_speaking:
-                self.wake.enable()
         if self.microphone:
             self.microphone.mute()
         try:
@@ -340,6 +345,11 @@ class Orchestrator:
                     break
                 self.set_state("speaking")
                 self.add_line("bot", sentence)
+                if self.wake and listening:
+                    if self._names_self(sentence):
+                        self.wake.disable()
+                    else:
+                        self.wake.enable()
                 if not self.speaker.say(sentence, lambda v: self.bus.publish("mouth", level=v)):
                     break
         finally:
