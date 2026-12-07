@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "numpy>=2.2",
+    "opencv-python-headless>=5.1.0.95",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "pyyaml>=6.0.4",
@@ -34,6 +35,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m 'not hardware'"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = ["hardware: requires Raspberry Pi hardware"]
