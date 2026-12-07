@@ -1,0 +1,15 @@
+[Unit]
+Description=Pi Face Greeter
+Wants=pipewire.service wireplumber.service
+After=pipewire.service wireplumber.service network-online.target
+
+[Service]
+WorkingDirectory=@REPO@
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@REPO@/.venv/bin/pgf run
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

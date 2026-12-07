@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Install or update Pi Face Greeter on Raspberry Pi OS (Trixie). Safe to re-run after `git pull`.
+set -euo pipefail
+
+usage() {
+  echo "usage: scripts/install.sh [--remove-ollama]" >&2
+  exit 2
+}
+
+remove_ollama=false
+for arg in "$@"; do
+  case "$arg" in
+    --remove-ollama) remove_ollama=true ;;
+    *) usage ;;
+  esac
+done
+
+if [[ $EUID -eq 0 ]]; then
+  echo "Run as your desktop user, not root; sudo is used where needed." >&2
+  exit 1
+fi
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+port=8000
+cd "$repo"
+
+echo "==> apt packages"
+sudo apt-get update -qq
+sudo apt-get install -y -qq python3-picamera2 pipewire-bin chromium curl
+
+echo "==> uv"
+if ! command -v uv >/dev/null && [[ ! -x "$HOME/.local/bin/uv" ]]; then
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+fi
+export PATH="$HOME/.local/bin:$PATH"
+
+echo "==> Python environment"
+if [[ ! -d .venv ]]; then
+  uv venv --system-site-packages --python /usr/bin/python3
+fi
+uv sync --locked
+
+echo "==> Local config"
+if [[ ! -f .env ]]; then
+  cp .env.example .env
+  chmod 600 .env
+  echo "    Created .env: add ANTHROPIC_API_KEY and ADMIN_PIN."
+fi
+if [[ ! -f config/config.yaml ]]; then
+  cp config/config.yaml.example config/config.yaml
+fi
+
+echo "==> Models"
+.venv/bin/pgf download-models
+
+echo "==> Service"
+unit_dir="$HOME/.config/systemd/user"
+mkdir -p "$unit_dir"
+sed "s|@REPO@|$repo|g" deploy/pi-face-greeter.service > "$unit_dir/pi-face-greeter.service"
+sudo loginctl enable-linger "$USER"
+systemctl --user daemon-reload
+systemctl --user enable pi-face-greeter.service
+systemctl --user restart pi-face-greeter.service
+
+echo "==> Kiosk"
+autostart="$HOME/.config/labwc/autostart"
+mkdir -p "$(dirname "$autostart")"
+touch "$autostart"
+kiosk_line="$repo/deploy/kiosk.sh http://localhost:$port &"
+if ! grep -qF "deploy/kiosk.sh" "$autostart"; then
+  echo "$kiosk_line" >> "$autostart"
+fi
+sudo raspi-config nonint do_blanking 1
+
+if $remove_ollama; then
+  echo "==> Removing Ollama (v1)"
+  if systemctl list-unit-files ollama.service >/dev/null 2>&1; then
+    sudo systemctl disable --now ollama.service || true
+  fi
+  sudo rm -f /usr/local/bin/ollama /etc/systemd/system/ollama.service
+  sudo rm -rf /usr/share/ollama /usr/local/lib/ollama
+  sudo userdel ollama 2>/dev/null || true
+  sudo groupdel ollama 2>/dev/null || true
+  rm -rf "$HOME/.ollama"
+  rm -f "$HOME/greeter.log"
+  sudo systemctl daemon-reload
+fi
+
+echo
+echo "Done. Face page: http://$(hostname -I | awk '{print $1}'):$port  Admin: /admin"
+echo "Logs: journalctl --user -u pi-face-greeter -f"
+echo "The kiosk starts at the next desktop login (or reboot)."
