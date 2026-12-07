@@ -203,6 +203,8 @@ src/pi_face_greeter/
 - Small always-on detector on the mic stream while idle; on a hit, the screen reacts and the robot listens. Tap-to-talk stays as a backup.
 - Store the trained model in `data/models/` (gitignored); keep the training notebook or script in `scripts/`.
 - **Done when:** "Hey Freyja" from across the room triggers reliably, with fewer than one false trigger per day.
+- **Done ✅ (runtime; the "Hey Freyja" model itself still needs training):** openWakeWord won (microWakeWord targets ESP32; its notebook is broken). PyPI's openWakeWord 0.6 needs `tflite-runtime`, which has no Python 3.13 build, so `wake.py` runs its three ONNX models (mel spectrogram → speech embedding → wake word) directly on onnxruntime with checksummed downloads, no new dependencies. It listens only while the robot is idle; a hit acts like a tap. On the Pi it costs about 5% of one core, and the speaker→mic loopback test detects "Hey Jarvis" (the stock model in use until training) while ignoring other speech. `pgf test-wake` prints live detections for tuning `wake.threshold`.
+- **Training "Hey Freyja":** use the maintained Colab notebook (github.com/alfiedennen/openwakeword-colab-2026, about 75–90 min on a Colab GPU) with the phrase "hey freyja", add the family's real recordings if the notebook supports them, copy the resulting `hey_freyja.onnx` to `data/models/` on the Pi, and set `wake.model: hey_freyja.onnx`.
 
 ### Step 15 — Barge-in (interrupt the robot)
 - **Hardware:** a USB speakerphone with built-in echo cancellation (e.g. a Jabra Speak or Anker PowerConf class device) replaces the separate USB mic and speaker.
