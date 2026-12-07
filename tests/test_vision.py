@@ -5,7 +5,7 @@ import pytest
 
 from pi_face_greeter.camera import Image
 from pi_face_greeter.config import VisionConfig
-from pi_face_greeter.models import ALL_MODELS, is_valid
+from pi_face_greeter.models import FACE_MODELS, is_valid
 from pi_face_greeter.store import Embeddings
 from pi_face_greeter.vision import (
     Arrived,
@@ -175,7 +175,7 @@ def test_frame_size_reported(pipeline: VisionPipeline, model: ScriptedModel) -> 
 
 
 models_present = pytest.mark.skipif(
-    not all(is_valid(m, REPO_MODELS) for m in ALL_MODELS),
+    not all(is_valid(m, REPO_MODELS) for m in FACE_MODELS),
     reason="run `pgf download-models` first",
 )
 

@@ -19,12 +19,12 @@ vision:
   track_lost_seconds: 1.5  # a face missing this long counts as gone
 
 audio_out:
-  alsa_device: null        # null = first USB playback card, e.g. "plughw:3,0"
+  alsa_device: null        # null = system default output (PipeWire), or e.g. "plughw:3,0"
   voice: en_US-lessac-high
   length_scale: 1.0        # >1 speaks slower
 
 audio_in:
-  alsa_device: null        # null = first USB capture card, e.g. "plughw:2,0"
+  alsa_device: null        # null = system default input (PipeWire), or e.g. "plughw:2,0"
   silence_seconds: 0.8
   start_timeout_seconds: 6.0
   max_utterance_seconds: 15.0

@@ -1,0 +1,190 @@
+"""Text to speech with Piper and playback that reports a loudness level for the mouth."""
+
+import logging
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import wave
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import numpy as np
+import numpy.typing as npt
+
+from pi_face_greeter.config import AudioOutConfig
+from pi_face_greeter.models import require_model, voice
+
+logger = logging.getLogger(__name__)
+
+Pcm = npt.NDArray[np.int16]
+LevelCallback = Callable[[float], None]
+
+CHUNK_SECONDS = 0.02
+LEVEL_GAIN = 4.0
+APLAY_BUFFER_MICROSECONDS = 100_000
+CHIME_RATE = 22_050
+
+
+class AudioOutError(Exception):
+    pass
+
+
+def level(chunk: Pcm) -> float:
+    """Mouth openness 0..1 from the chunk's RMS loudness."""
+    if chunk.size == 0:
+        return 0.0
+    rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2))) / 32768.0
+    return min(1.0, rms * LEVEL_GAIN)
+
+
+def chunks(pcm: Pcm, rate: int) -> Iterator[Pcm]:
+    step = max(1, int(rate * CHUNK_SECONDS))
+    for start in range(0, len(pcm), step):
+        yield pcm[start : start + step]
+
+
+def chime(rate: int = CHIME_RATE) -> Pcm:
+    """Two short rising notes that say "I'm listening"."""
+    notes = []
+    for frequency in (660.0, 880.0):
+        t = np.arange(int(rate * 0.09)) / rate
+        envelope = np.minimum(1.0, np.minimum(t, t[::-1]) * 60)
+        notes.append(0.25 * envelope * np.sin(2 * np.pi * frequency * t))
+    return (np.concatenate(notes) * 32767).astype(np.int16)
+
+
+class Player(ABC):
+    @abstractmethod
+    def play(self, pcm: Pcm, rate: int, on_level: LevelCallback, stop: threading.Event) -> bool:
+        """Play mono 16-bit audio; return False if `stop` interrupted it."""
+
+
+class AplayPlayer(Player):
+    """ALSA playback; `default` goes through PipeWire to the default output."""
+
+    def __init__(self, device: str) -> None:
+        self.device = device
+
+    def play(self, pcm: Pcm, rate: int, on_level: LevelCallback, stop: threading.Event) -> bool:
+        command = [
+            "aplay",
+            "-q",
+            "-D",
+            self.device,
+            "-t",
+            "raw",
+            "-f",
+            "S16_LE",
+            "-c",
+            "1",
+            "-r",
+            str(rate),
+            f"--buffer-time={APLAY_BUFFER_MICROSECONDS}",
+        ]
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        assert process.stdin is not None
+        completed = True
+        try:
+            for chunk in chunks(pcm, rate):
+                if stop.is_set():
+                    completed = False
+                    break
+                on_level(level(chunk))
+                process.stdin.write(chunk.astype("<i2").tobytes())
+            process.stdin.close()
+        except BrokenPipeError:
+            completed = False
+        finally:
+            if not completed:
+                process.kill()
+            _, stderr = process.communicate()
+            on_level(0.0)
+        if completed and process.returncode != 0:
+            raise AudioOutError(f"aplay failed: {stderr.decode().strip()}")
+        return completed
+
+
+class AfplayPlayer(Player):
+    """macOS development playback: plays a temp WAV, paces the level by the clock."""
+
+    def play(self, pcm: Pcm, rate: int, on_level: LevelCallback, stop: threading.Event) -> bool:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "speech.wav"
+            with wave.open(str(path), "wb") as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(rate)
+                wav.writeframes(pcm.astype("<i2").tobytes())
+            process = subprocess.Popen(["afplay", str(path)])
+            started = time.monotonic()
+            completed = True
+            for index, chunk in enumerate(chunks(pcm, rate)):
+                if stop.is_set():
+                    completed = False
+                    process.kill()
+                    break
+                on_level(level(chunk))
+                delay = started + (index + 1) * CHUNK_SECONDS - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+            process.wait()
+            on_level(0.0)
+        return completed
+
+
+def default_player(config: AudioOutConfig) -> Player:
+    if shutil.which("aplay"):
+        return AplayPlayer(config.alsa_device or "default")
+    if shutil.which("afplay"):
+        return AfplayPlayer()
+    raise AudioOutError("no audio player found (need aplay or afplay)")
+
+
+class Synthesizer:
+    def __init__(self, config: AudioOutConfig, models_path: Path) -> None:
+        from piper_tts import PiperVoice, SynthesisConfig
+
+        selected = voice(config.voice)
+        self._voice = PiperVoice.load(
+            require_model(selected.model, models_path),
+            require_model(selected.config, models_path),
+        )
+        self._settings = SynthesisConfig(length_scale=config.length_scale)
+        self.sample_rate: int = self._voice.config.sample_rate
+
+    def synthesize(self, text: str) -> Iterator[Pcm]:
+        """One PCM array per sentence, so playback can start before the rest is ready."""
+        for chunk in self._voice.synthesize(text, self._settings):
+            yield np.frombuffer(chunk.audio_int16_bytes, dtype=np.int16)
+
+
+class Speaker:
+    """Speaks one thing at a time; `stop()` cuts off the current utterance."""
+
+    def __init__(self, synthesizer: Synthesizer, player: Player) -> None:
+        self._synth = synthesizer
+        self._player = player
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+
+    def say(self, text: str, on_level: LevelCallback = lambda _: None) -> bool:
+        text = " ".join(text.split())
+        if not text:
+            return True
+        with self._lock:
+            self._stop.clear()
+            for pcm in self._synth.synthesize(text):
+                if not self._player.play(pcm, self._synth.sample_rate, on_level, self._stop):
+                    return False
+            return True
+
+    def chime(self) -> None:
+        with self._lock:
+            self._stop.clear()
+            self._player.play(chime(), CHIME_RATE, lambda _: None, self._stop)
+
+    def stop(self) -> None:
+        self._stop.set()

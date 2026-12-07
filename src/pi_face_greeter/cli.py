@@ -8,10 +8,11 @@ import cv2
 import yaml
 
 from pi_face_greeter import __version__
+from pi_face_greeter.audio_out import AudioOutError, Speaker, Synthesizer, default_player
 from pi_face_greeter.camera import CameraError, Image, encode_jpeg, open_camera
 from pi_face_greeter.config import Config, ConfigError, load_config
 from pi_face_greeter.enrollment import EnrollmentError, Progress, camera_frames, enroll, photo_path
-from pi_face_greeter.models import ALL_MODELS, ModelError, ensure_model, models_dir
+from pi_face_greeter.models import ModelError, ensure_model, models_dir, required_models
 from pi_face_greeter.store import DB_FILENAME, Store, StoreError
 from pi_face_greeter.vision import (
     EMBEDDING_MODEL_ID,
@@ -62,7 +63,7 @@ def _test_camera(args: argparse.Namespace, config: Config) -> int:
 def _download_models(_: argparse.Namespace, config: Config) -> int:
     directory = models_dir(config.data_path)
     try:
-        for model in ALL_MODELS:
+        for model in required_models(config.audio_out.voice):
             print(f"{model.filename}: {ensure_model(model, directory)}")
     except ModelError as exc:
         print(exc, file=sys.stderr)
@@ -201,6 +202,31 @@ def _forget(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
+def build_speaker(config: Config) -> Speaker:
+    synthesizer = Synthesizer(config.audio_out, models_dir(config.data_path))
+    return Speaker(synthesizer, default_player(config.audio_out))
+
+
+def _say(args: argparse.Namespace, config: Config) -> int:
+    try:
+        speaker = build_speaker(config)
+        peak = 0.0
+
+        def track(value: float) -> None:
+            nonlocal peak
+            peak = max(peak, value)
+
+        started = time.monotonic()
+        if args.chime:
+            speaker.chime()
+        speaker.say(args.text, track)
+    except (ModelError, AudioOutError) as exc:
+        print(f"Speech failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"Spoke in {time.monotonic() - started:.1f}s (peak mouth level {peak:.2f}).")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pgf", description="Pi Face Greeter")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -228,6 +254,11 @@ def build_parser() -> argparse.ArgumentParser:
     enroll_cmd.add_argument("--timeout", type=float, default=60.0)
     enroll_cmd.add_argument("--replace", action="store_true", help="discard earlier samples")
     enroll_cmd.set_defaults(handler=_enroll)
+
+    say = commands.add_parser("say", help="speak text through the speaker")
+    say.add_argument("text")
+    say.add_argument("--chime", action="store_true", help="play the listening chime first")
+    say.set_defaults(handler=_say)
 
     commands.add_parser("people", help="list enrolled people").set_defaults(handler=_list_people)
 

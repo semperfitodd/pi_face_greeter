@@ -40,7 +40,47 @@ SFACE = ModelFile(
     size=38_696_353,
 )
 
-ALL_MODELS = (YUNET, SFACE)
+PIPER_VOICES_REVISION = "b9110752e0ab85cfcf6fc4606b9a08df4c5c1c25"
+PIPER_VOICES = f"https://huggingface.co/rhasspy/piper-voices/resolve/{PIPER_VOICES_REVISION}"
+
+
+@dataclass(frozen=True)
+class Voice:
+    name: str
+    model: ModelFile
+    config: ModelFile
+
+
+VOICES = {
+    "en_US-lessac-high": Voice(
+        name="en_US-lessac-high",
+        model=ModelFile(
+            filename="en_US-lessac-high.onnx",
+            url=f"{PIPER_VOICES}/en/en_US/lessac/high/en_US-lessac-high.onnx",
+            sha256="4cabf7c3a638017137f34a1516522032d4fe3f38228a843cc9b764ddcbcd9e09",
+            size=113_895_201,
+        ),
+        config=ModelFile(
+            filename="en_US-lessac-high.onnx.json",
+            url=f"{PIPER_VOICES}/en/en_US/lessac/high/en_US-lessac-high.onnx.json",
+            sha256="db42b97d9859f257bc1561b8ed980e7fb2398402050a74ddd6cbec931a92412f",
+            size=4_883,
+        ),
+    ),
+}
+
+FACE_MODELS = (YUNET, SFACE)
+
+
+def voice(name: str) -> Voice:
+    if name not in VOICES:
+        raise ModelError(f"unknown voice {name!r}; known voices: {', '.join(sorted(VOICES))}")
+    return VOICES[name]
+
+
+def required_models(voice_name: str) -> tuple[ModelFile, ...]:
+    selected = voice(voice_name)
+    return (*FACE_MODELS, selected.model, selected.config)
 
 
 def models_dir(data_path: Path) -> Path:
