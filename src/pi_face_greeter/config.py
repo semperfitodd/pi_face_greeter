@@ -51,7 +51,8 @@ class AudioOutConfig(Section):
 
 class AudioInConfig(Section):
     device: str | None = None
-    silence_seconds: float = Field(0.8, gt=0, le=5)
+    stt_model: Literal["tiny", "small", "medium"] = "small"
+    vad_threshold: float | None = Field(None, gt=0, lt=1)
     start_timeout_seconds: float = Field(6.0, gt=0)
     max_utterance_seconds: float = Field(15.0, gt=0)
 

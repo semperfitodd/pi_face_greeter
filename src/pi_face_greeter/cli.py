@@ -1,6 +1,7 @@
 import argparse
 import logging
 import sys
+import threading
 import time
 from collections.abc import Callable
 
@@ -8,6 +9,13 @@ import cv2
 import yaml
 
 from pi_face_greeter import __version__
+from pi_face_greeter.audio_in import (
+    AudioInError,
+    Microphone,
+    MoonshineRecognizer,
+    NoHooks,
+    download_stt_model,
+)
 from pi_face_greeter.audio_out import AudioOutError, Speaker, Synthesizer, default_player
 from pi_face_greeter.camera import CameraError, Image, encode_jpeg, open_camera
 from pi_face_greeter.config import Config, ConfigError, load_config
@@ -65,7 +73,9 @@ def _download_models(_: argparse.Namespace, config: Config) -> int:
     try:
         for model in required_models(config.audio_out.voice):
             print(f"{model.filename}: {ensure_model(model, directory)}")
-    except ModelError as exc:
+        stt_path = download_stt_model(config.audio_in, directory)
+        print(f"moonshine {config.audio_in.stt_model}: {stt_path}")
+    except (ModelError, AudioInError) as exc:
         print(exc, file=sys.stderr)
         return 1
     return 0
@@ -227,6 +237,54 @@ def _say(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
+def _listen(args: argparse.Namespace, config: Config) -> int:
+    try:
+        recognizer = MoonshineRecognizer(config.audio_in, models_dir(config.data_path))
+        speaker = build_speaker(config)
+        with Microphone(config.audio_in.device) as microphone:
+            speaker.chime()
+            print("Listening...")
+            started = time.monotonic()
+            utterance = recognizer.listen(microphone, config.audio_in, NoHooks(), args.keyterm)
+    except (AudioInError, AudioOutError, ModelError) as exc:
+        print(f"Listen failed: {exc}", file=sys.stderr)
+        return 1
+    if utterance is None:
+        print("Heard nothing.")
+        return 1
+    print(f"Heard ({time.monotonic() - started:.1f}s): {utterance.text}")
+    return 0
+
+
+def _test_audio(args: argparse.Namespace, config: Config) -> int:
+    """Speak a phrase and transcribe it through the mic: checks speaker, mic, and STT together."""
+    try:
+        recognizer = MoonshineRecognizer(config.audio_in, models_dir(config.data_path))
+        speaker = build_speaker(config)
+        with Microphone(config.audio_in.device) as microphone:
+            result: list[object] = []
+            listener = threading.Thread(
+                target=lambda: result.append(
+                    recognizer.listen(microphone, config.audio_in, NoHooks(), ())
+                )
+            )
+            listener.start()
+            time.sleep(0.3)
+            speaker.say(args.phrase)
+            listener.join(config.audio_in.max_utterance_seconds + 2)
+            peak_age = time.monotonic() - microphone.last_chunk_at
+    except (AudioInError, AudioOutError, ModelError) as exc:
+        print(f"Audio test failed: {exc}", file=sys.stderr)
+        return 1
+    if peak_age > 1:
+        print("Audio test failed: no audio arrived from the microphone", file=sys.stderr)
+        return 1
+    heard = result[0] if result else None
+    print(f"Said:  {args.phrase}")
+    print(f"Heard: {heard.text if heard else '(nothing)'}")  # type: ignore[attr-defined]
+    return 0 if heard else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pgf", description="Pi Face Greeter")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -259,6 +317,14 @@ def build_parser() -> argparse.ArgumentParser:
     say.add_argument("text")
     say.add_argument("--chime", action="store_true", help="play the listening chime first")
     say.set_defaults(handler=_say)
+
+    listen = commands.add_parser("listen", help="chime, then transcribe one thing you say")
+    listen.add_argument("--keyterm", action="append", default=[], help="word to favor")
+    listen.set_defaults(handler=_listen)
+
+    audio = commands.add_parser("test-audio", help="speak a phrase and transcribe it via the mic")
+    audio.add_argument("--phrase", default="The quick brown fox jumps over the lazy dog.")
+    audio.set_defaults(handler=_test_audio)
 
     commands.add_parser("people", help="list enrolled people").set_defaults(handler=_list_people)
 

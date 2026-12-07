@@ -25,7 +25,8 @@ audio_out:
 
 audio_in:
   device: null             # PipeWire input node name or id; null = default input
-  silence_seconds: 0.8
+  stt_model: small         # Moonshine streaming model: tiny | small | medium
+  vad_threshold: null      # null = Moonshine default; lower hears quieter speech
   start_timeout_seconds: 6.0
   max_utterance_seconds: 15.0
 
