@@ -63,6 +63,7 @@ class Context:
     last_seen: datetime | None = None
     greeting: str | None = None
     """What was already said aloud when they walked in."""
+    notes: tuple[str, ...] = ()
 
     def describe(self) -> str:
         lines = [f"It is {self.now.astimezone().strftime('%A, %B %-d, %Y at %-I:%M %p')}."]
@@ -82,17 +83,22 @@ class Context:
             lines.append(
                 f'You already greeted them out loud: "{self.greeting}". Their reply is next.'
             )
+        lines.extend(self.notes)
         return "\n".join(lines)
 
 
 def build_context(
-    store: Store, person: Person | None, now: datetime, greeting: str | None = None
+    store: Store,
+    person: Person | None,
+    now: datetime,
+    greeting: str | None = None,
+    notes: tuple[str, ...] = (),
 ) -> Context:
     if person is None:
-        return Context(now, None, greeting=greeting)
+        return Context(now, None, greeting=greeting, notes=notes)
     facts = tuple(fact.text for fact in store.list_facts(person.id, limit=MAX_FACTS))
     last = store.last_visit(person.id)
-    return Context(now, person.name, facts, last.seen_at if last else None, greeting)
+    return Context(now, person.name, facts, last.seen_at if last else None, greeting, notes)
 
 
 def system_prompt(config: BrainConfig) -> str:

@@ -18,9 +18,11 @@ from pi_face_greeter.camera import Camera, CameraError, open_camera
 from pi_face_greeter.config import AudioInConfig, Config
 from pi_face_greeter.enrollment import Enroller, photo_path
 from pi_face_greeter.events import EventBus
+from pi_face_greeter.fetch import HttpError
+from pi_face_greeter.gcal import Calendar, CalendarError, build_calendar
 from pi_face_greeter.models import models_dir
 from pi_face_greeter.store import DB_FILENAME, DuplicateNameError, Person, Store
-from pi_face_greeter.tools import conversation_tools
+from pi_face_greeter.tools import conversation_tools, info_tools, is_owner
 from pi_face_greeter.vision import (
     EMBEDDING_MODEL_ID,
     Arrived,
@@ -30,6 +32,7 @@ from pi_face_greeter.vision import (
     VisionResult,
     build_matcher,
 )
+from pi_face_greeter.weather import Weather, build_weather
 from pi_face_greeter.web import Services, create_app, serve
 
 logger = logging.getLogger(__name__)
@@ -40,6 +43,27 @@ ECHO_TAIL_SECONDS = 0.25
 TRANSCRIPT_LINES = 6
 GOODBYE = "Bye for now!"
 SHUTDOWN_SECONDS = 3.0
+
+
+def greeting_notes(
+    config: Config,
+    person: Person,
+    last_greeted: datetime | None,
+    now: datetime,
+    calendar: Calendar | None,
+) -> tuple[str, ...]:
+    """The owner's first greeting of the day may mention their next meeting."""
+    first_today = last_greeted is None or last_greeted.astimezone().date() < now.astimezone().date()
+    if not (calendar and first_today and is_owner(config.brain, person)):
+        return ()
+    try:
+        event = calendar.next_event(now)
+    except (CalendarError, HttpError) as exc:
+        logger.warning("Calendar unavailable for the greeting: %s", exc)
+        return ()
+    if event is None:
+        return ()
+    return (f"Their next meeting today is {event.spoken()}. Mention it briefly in the greeting.",)
 
 
 class Speaker(Protocol):
@@ -81,6 +105,8 @@ class Orchestrator:
         listener: Listener,
         microphone: Microphone | None = None,
         busy: Callable[[], bool] = lambda: False,
+        weather: Weather | None = None,
+        calendar: Calendar | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -92,6 +118,8 @@ class Orchestrator:
         self.listener = listener
         self.microphone = microphone
         self.busy = busy
+        self.weather = weather
+        self.calendar = calendar
         self.clock = clock
         self.monotonic = monotonic
         self.events: queue.Queue[WorkerEvent] = queue.Queue()
@@ -205,7 +233,12 @@ class Orchestrator:
             time.sleep(HAPPY_SECONDS)
             self.set_state("idle")
             return
-        greeting = person.greeting or self.brain.greeting(build_context(self.store, person, now))
+        notes = greeting_notes(
+            self.config, person, last.seen_at if last else None, now, self.calendar
+        )
+        greeting = person.greeting or self.brain.greeting(
+            build_context(self.store, person, now, notes=notes)
+        )
         self.store.record_visit(person.id, greeted=True, at=now)
         self.converse(person, None, greeting)
 
@@ -234,8 +267,9 @@ class Orchestrator:
         self.transcript.clear()
         context = build_context(self.store, person, self.clock(), greeting)
         learn = (lambda name: self.save_stranger(stranger, name)) if stranger else None
+        extras = info_tools(self.config.brain, person, self.weather, self.calendar, self.clock)
         conversation = self.brain.converse(
-            context, conversation_tools(self.store, person.id if person else None, learn)
+            context, conversation_tools(self.store, person.id if person else None, learn, extras)
         )
         keyterms = [self.config.brain.assistant_name, *self._names.values()]
         if greeting:
@@ -365,6 +399,8 @@ async def run_robot(config: Config) -> None:
             ),
             microphone=microphone,
             busy=lambda: bool(enroller.status and enroller.status.running),
+            weather=build_weather(config.weather),
+            calendar=build_calendar(config),
         )
         vision = VisionLoop(
             camera,

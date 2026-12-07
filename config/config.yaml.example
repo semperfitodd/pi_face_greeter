@@ -46,6 +46,15 @@ greeter:
   cooldown_seconds: 1800   # after a greeting, only wave at the same person for this long
   presence_grace_seconds: 8.0
 
+weather:
+  latitude: null           # e.g. 38.9; weather is off until both are set
+  longitude: null          # e.g. -77.0
+  units: fahrenheit        # fahrenheit | celsius
+
+calendar:
+  calendar_id: primary     # only spoken to brain.owner_name; sign in with `pgf calendar-auth`
+  auth_port: 8765          # loopback port for the one-time Google sign-in
+
 web:
   host: 0.0.0.0
   port: 8000

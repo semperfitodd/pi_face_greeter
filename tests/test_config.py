@@ -3,14 +3,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from pi_face_greeter.config import ConfigError, load_config
+from pi_face_greeter.config import ConfigError, Secrets, load_config
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(autouse=True)
 def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("ANTHROPIC_API_KEY", "ADMIN_PIN", "PGF_ROOT"):
+    for name in [*(field.upper() for field in Secrets.model_fields), "PGF_ROOT"]:
         monkeypatch.delenv(name, raising=False)
 
 
@@ -100,7 +100,8 @@ def test_environment_overrides_env_file(tmp_path: Path, monkeypatch: pytest.Monk
 def test_public_dict_hides_secret_values(tmp_path: Path) -> None:
     (tmp_path / ".env").write_text("ANTHROPIC_API_KEY=sk-test\n")
     public = load_config(tmp_path).public_dict()
-    assert public["secrets"] == {"anthropic_api_key": "set", "admin_pin": "not set"}
+    assert public["secrets"]["anthropic_api_key"] == "set"
+    assert set(public["secrets"].values()) == {"set", "not set"}
     assert "sk-test" not in str(public)
 
 

@@ -1,11 +1,15 @@
 """Tools Claude can call during a conversation."""
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
-from pi_face_greeter.store import Store
+from pi_face_greeter.config import BrainConfig
+from pi_face_greeter.gcal import DAYS, Calendar
+from pi_face_greeter.store import Person, Store
+from pi_face_greeter.weather import WHEN, Weather
 
 Handler = Callable[[dict[str, str]], str]
 
@@ -130,11 +134,67 @@ def learn_name_tool(toolbox: Toolbox, store: Store, save: LearnName) -> Tool:
     )
 
 
+def choice(value: str, allowed: Sequence[str]) -> str:
+    value = value.strip().lower()
+    if value not in allowed:
+        raise ValueError(f"must be one of {', '.join(allowed)}")
+    return value
+
+
+def weather_tool(weather: Weather) -> Tool:
+    return Tool(
+        name="get_weather",
+        description=(
+            "Get the local weather: current conditions or the forecast for today or tomorrow. "
+            "Use it for questions about weather, temperature, rain, or what to wear."
+        ),
+        handler=lambda args: weather.report(choice(args["when"], WHEN)),
+        params={"when": "One of: now, today, tomorrow."},
+    )
+
+
+def calendar_tool(calendar: Calendar, clock: Callable[[], datetime]) -> Tool:
+    return Tool(
+        name="get_calendar",
+        description=(
+            "Get the events on your owner's calendar for today or tomorrow. Only for the owner's "
+            "own schedule questions."
+        ),
+        handler=lambda args: calendar.report(choice(args["day"], DAYS), clock()),
+        params={"day": "One of: today, tomorrow."},
+    )
+
+
+def is_owner(config: BrainConfig, person: Person | None) -> bool:
+    return bool(
+        config.owner_name and person and person.name.casefold() == config.owner_name.casefold()
+    )
+
+
+def info_tools(
+    config: BrainConfig,
+    person: Person | None,
+    weather: Weather | None,
+    calendar: Calendar | None,
+    clock: Callable[[], datetime],
+) -> list[Tool]:
+    """Calendar details are only ever available to the owner, whatever the prompt says."""
+    tools = [weather_tool(weather)] if weather else []
+    if calendar and is_owner(config, person):
+        tools.append(calendar_tool(calendar, clock))
+    return tools
+
+
 def conversation_tools(
-    store: Store, person_id: int | None, learn_name: LearnName | None = None
+    store: Store,
+    person_id: int | None,
+    learn_name: LearnName | None = None,
+    extras: Sequence[Tool] = (),
 ) -> Toolbox:
     toolbox = Toolbox()
     toolbox.add(end_conversation_tool(toolbox))
+    for tool in extras:
+        toolbox.add(tool)
     if person_id is not None:
         toolbox.add(remember_fact_tool(store, person_id))
     elif learn_name is not None:

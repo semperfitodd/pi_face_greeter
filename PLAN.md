@@ -196,6 +196,7 @@ src/pi_face_greeter/
 - Greeting hook: your first greeting of the day can mention the next meeting ("Morning Todd — you've got the 2 pm with Sam").
 - Calendar details are only spoken to **you**; family and guests never get them (enforced in code, not just the prompt).
 - **Done when:** "What's on my calendar today?" and "Do I need a jacket?" work by voice.
+- **Done ✅ (voice test waits on the API key, location, and Google sign-in):** `weather.py` (Open-Meteo, cached 10 min; location lives in `config/config.yaml`, not `.env`, since it isn't a secret) and `gcal.py` (read-only Google Calendar on the standard library: refresh-token access, today/tomorrow summaries, next meeting). `get_calendar` is only handed to Claude when the person is `brain.owner_name`; everyone else never gets the tool. The owner's first greeting of the day mentions the next meeting. `pgf calendar-auth` runs the loopback sign-in (over an SSH tunnel from the Mac) and saves the refresh token to `.env`; `pgf test-info` prints what the tools return. No new dependencies.
 
 ### Step 14 — Custom wake word "Hey Freyja"
 - Train a custom model with **microWakeWord** or **openWakeWord** (synthetic clips from Piper plus ~20 real recordings of the family); the choice is made in this step based on which is maintained and runs best on the Pi.

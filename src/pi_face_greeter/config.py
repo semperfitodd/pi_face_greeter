@@ -84,11 +84,29 @@ class LoggingConfig(Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
 
+class WeatherConfig(Section):
+    latitude: float | None = Field(None, ge=-90, le=90)
+    longitude: float | None = Field(None, ge=-180, le=180)
+    units: Literal["fahrenheit", "celsius"] = "fahrenheit"
+
+    @property
+    def enabled(self) -> bool:
+        return self.latitude is not None and self.longitude is not None
+
+
+class CalendarConfig(Section):
+    calendar_id: str = "primary"
+    auth_port: int = Field(8765, ge=1024, le=65535)
+
+
 class Secrets(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore", frozen=True)
 
     anthropic_api_key: SecretStr | None = None
     admin_pin: SecretStr | None = None
+    google_client_id: SecretStr | None = None
+    google_client_secret: SecretStr | None = None
+    google_refresh_token: SecretStr | None = None
 
 
 class Config(Section):
@@ -101,6 +119,8 @@ class Config(Section):
     audio_in: AudioInConfig = AudioInConfig()
     brain: BrainConfig = BrainConfig()
     greeter: GreeterConfig = GreeterConfig()
+    weather: WeatherConfig = WeatherConfig()
+    calendar: CalendarConfig = CalendarConfig()
     web: WebConfig = WebConfig()
     logging: LoggingConfig = LoggingConfig()
 

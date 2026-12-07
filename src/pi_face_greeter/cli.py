@@ -23,10 +23,19 @@ from pi_face_greeter.brain import build_brain, build_context
 from pi_face_greeter.camera import CameraError, Image, encode_jpeg, open_camera
 from pi_face_greeter.config import Config, ConfigError, load_config
 from pi_face_greeter.enrollment import EnrollmentError, Progress, camera_frames, enroll, photo_path
+from pi_face_greeter.fetch import HttpError
+from pi_face_greeter.gcal import (
+    DAYS,
+    REFRESH_TOKEN_KEY,
+    CalendarError,
+    authorize,
+    build_calendar,
+    set_env_value,
+)
 from pi_face_greeter.models import ModelError, ensure_model, models_dir, required_models
-from pi_face_greeter.orchestrator import run_robot
+from pi_face_greeter.orchestrator import greeting_notes, run_robot
 from pi_face_greeter.store import DB_FILENAME, Store, StoreError
-from pi_face_greeter.tools import conversation_tools
+from pi_face_greeter.tools import conversation_tools, info_tools
 from pi_face_greeter.vision import (
     EMBEDDING_MODEL_ID,
     Arrived,
@@ -35,6 +44,7 @@ from pi_face_greeter.vision import (
     VisionPipeline,
     build_matcher,
 )
+from pi_face_greeter.weather import WHEN, build_weather
 
 Handler = Callable[[argparse.Namespace, Config], int]
 
@@ -288,11 +298,17 @@ def _chat(args: argparse.Namespace, config: Config) -> int:
             print(f"No one named {args.as_name}. See: pgf people", file=sys.stderr)
             return 1
         now = datetime.now(UTC)
-        greeting = brain.greeting(build_context(store, person, now))
+        weather, calendar = build_weather(config.weather), build_calendar(config)
+        notes: tuple[str, ...] = ()
+        if person:
+            last = store.last_visit(person.id, greeted_only=True)
+            notes = greeting_notes(config, person, last.seen_at if last else None, now, calendar)
+        greeting = brain.greeting(build_context(store, person, now, notes=notes))
         print(f"{config.brain.assistant_name}: {greeting}")
+        extras = info_tools(config.brain, person, weather, calendar, lambda: datetime.now(UTC))
         conversation = brain.converse(
-            build_context(store, person, now, greeting),
-            conversation_tools(store, person.id if person else None),
+            build_context(store, person, now, greeting, notes),
+            conversation_tools(store, person.id if person else None, extras=extras),
         )
         if person:
             store.record_visit(person.id, greeted=True, at=now)
@@ -305,6 +321,52 @@ def _chat(args: argparse.Namespace, config: Config) -> int:
             if text:
                 for sentence in conversation.reply(text):
                     print(f"{config.brain.assistant_name}: {sentence}")
+    return 0
+
+
+def _test_info(_: argparse.Namespace, config: Config) -> int:
+    """Print what the weather and calendar tools would tell Claude."""
+    now = datetime.now(UTC)
+    weather, calendar = build_weather(config.weather), build_calendar(config)
+    status = 0
+    if weather is None:
+        print("Weather: off (set weather.latitude and weather.longitude in config/config.yaml)")
+    for when in WHEN if weather else ():
+        try:
+            print(weather.report(when))
+        except HttpError as exc:
+            print(f"Weather failed: {exc}", file=sys.stderr)
+            status = 1
+    if calendar is None:
+        print("Calendar: off (run `pgf calendar-auth`)")
+    for day in DAYS if calendar else ():
+        try:
+            print(calendar.report(day, now))
+        except (CalendarError, HttpError) as exc:
+            print(f"Calendar failed: {exc}", file=sys.stderr)
+            status = 1
+    return status
+
+
+def _calendar_auth(_: argparse.Namespace, config: Config) -> int:
+    keys = config.secrets
+    if not (keys.google_client_id and keys.google_client_secret):
+        print("Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env first.", file=sys.stderr)
+        return 1
+    port = config.calendar.auth_port
+    print(f"Over SSH? Reconnect with a tunnel first: ssh -L {port}:127.0.0.1:{port} <this host>")
+    try:
+        token = authorize(
+            keys.google_client_id.get_secret_value(),
+            keys.google_client_secret.get_secret_value(),
+            port,
+            lambda url: print(f"\nOpen this link in your browser and allow access:\n{url}\n"),
+        )
+    except (CalendarError, HttpError, OSError) as exc:
+        print(f"Calendar sign-in failed: {exc}", file=sys.stderr)
+        return 1
+    set_env_value(config.root / ".env", REFRESH_TOKEN_KEY, token)
+    print("Saved. Check it with `pgf test-info`, then restart the service.")
     return 0
 
 
@@ -360,6 +422,12 @@ def build_parser() -> argparse.ArgumentParser:
     audio = commands.add_parser("test-audio", help="speak a phrase and transcribe it via the mic")
     audio.add_argument("--phrase", default="The quick brown fox jumps over the lazy dog.")
     audio.set_defaults(handler=_test_audio)
+
+    info = commands.add_parser("test-info", help="print the weather and calendar tool output")
+    info.set_defaults(handler=_test_info)
+
+    auth = commands.add_parser("calendar-auth", help="sign in to Google Calendar (read-only)")
+    auth.set_defaults(handler=_calendar_auth)
 
     chat = commands.add_parser("chat", help="type a conversation with the brain")
     chat.add_argument("--as", dest="as_name", metavar="NAME", help="talk as an enrolled person")
