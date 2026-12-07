@@ -53,6 +53,13 @@ fi
 echo "==> Models"
 .venv/bin/pgf download-models
 
+echo "==> Persistent logs"
+if [[ ! -d /var/log/journal ]]; then
+  sudo mkdir -p /var/log/journal
+  sudo systemd-tmpfiles --create --prefix /var/log/journal
+  sudo systemctl restart systemd-journald
+fi
+
 echo "==> Service"
 unit_dir="$HOME/.config/systemd/user"
 mkdir -p "$unit_dir"
@@ -88,5 +95,5 @@ fi
 
 echo
 echo "Done. Face page: http://$(hostname -I | awk '{print $1}'):$port  Admin: /admin"
-echo "Logs: journalctl --user -u pi-face-greeter -f"
+echo "Logs: journalctl --user-unit pi-face-greeter -f"
 echo "The kiosk starts at the next desktop login (or reboot)."

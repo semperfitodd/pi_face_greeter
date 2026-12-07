@@ -185,7 +185,7 @@ src/pi_face_greeter/
 ### Step 12 — Pi deployment
 - `scripts/install.sh` (`set -euo pipefail`, idempotent): apt packages (`python3-picamera2`, `python3-opencv`, `chromium`, `libportaudio2`, ALSA utils), install uv, `uv venv --system-site-packages`, `uv sync`, download models and voice, create `.env` from the example if it's missing.
 - systemd **user** unit `pi-face-greeter.service` (backend) plus a labwc autostart entry for `chromium --kiosk http://localhost:8000`, with screen blanking disabled and the cursor hidden.
-- Logs go to journald (`journalctl --user -u pi-face-greeter`), which replaces the custom rotation code.
+- Logs go to journald (`journalctl --user-unit pi-face-greeter`), which replaces the custom rotation code.
 - **Done when:** the Pi boots straight into the face, and enrollment from your phone works.
 
 ### Step 13 — Weather and calendar tools
