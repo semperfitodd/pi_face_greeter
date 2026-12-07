@@ -60,12 +60,12 @@ class FakeProcess:
     def __init__(self, returncode: int = 0, stderr: bytes = b"") -> None:
         self.stdin = io.BytesIO()
         self.stdin.close = lambda: None  # type: ignore[method-assign]
+        self.stderr = io.BytesIO(stderr)
         self.returncode = returncode
-        self._stderr = stderr
         self.killed = False
 
-    def communicate(self) -> tuple[bytes, bytes]:
-        return b"", self._stderr
+    def wait(self) -> int:
+        return self.returncode
 
     def kill(self) -> None:
         self.killed = True

@@ -100,7 +100,8 @@ class AplayPlayer(Player):
         finally:
             if not completed:
                 process.kill()
-            _, stderr = process.communicate()
+            stderr = process.stderr.read() if process.stderr else b""
+            process.wait()
             on_level(0.0)
         if completed and process.returncode != 0:
             raise AudioOutError(f"aplay failed: {stderr.decode().strip()}")
