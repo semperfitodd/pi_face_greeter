@@ -61,6 +61,16 @@ if [[ ! -f $journald_conf ]]; then
   sudo systemctl restart systemd-journald
 fi
 
+echo "==> Wi-Fi power saving off"
+nm_conf=/etc/NetworkManager/conf.d/50-pi-face-greeter-wifi.conf
+if [[ ! -f $nm_conf ]]; then
+  printf '[connection]\nwifi.powersave=2\n' | sudo tee "$nm_conf" >/dev/null
+  sudo systemctl reload NetworkManager
+fi
+if [[ -e /sys/class/net/wlan0 ]]; then
+  sudo iw dev wlan0 set power_save off
+fi
+
 echo "==> Service"
 unit_dir="$HOME/.config/systemd/user"
 mkdir -p "$unit_dir"
