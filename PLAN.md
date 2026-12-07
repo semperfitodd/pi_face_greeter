@@ -188,7 +188,7 @@ src/pi_face_greeter/
 - systemd **user** unit `pi-face-greeter.service` (backend) plus a labwc autostart entry for `chromium --kiosk http://localhost:8000`, with screen blanking disabled and the cursor hidden.
 - Logs go to journald (`journalctl --user-unit pi-face-greeter`), which replaces the custom rotation code.
 - **Done when:** the Pi boots straight into the face, and enrollment from your phone works.
-- **Done ✅ (reboot into the kiosk and phone enrollment are on the physical checklist):** `scripts/install.sh` is idempotent (re-run after `git pull` to update): apt packages, uv, venv, `.env` and `config/config.yaml` from the examples, models, persistent journald, the `pi-face-greeter` user service (lingering, `KillMode=mixed`), the labwc kiosk entry (`deploy/kiosk.sh` waits for the page), and screen blanking off. Ollama is removed only with `--remove-ollama`. Installed on the Pi; the service is active and serving.
+- **Done ✅ (reboot into the kiosk and phone enrollment are on the physical checklist):** `scripts/install.sh` is idempotent (re-run after `git pull` to update): apt packages, uv, venv, `.env` and `config/config.yaml` from the examples, models, persistent journald (overrides Raspberry Pi OS volatile logs, capped at 200 MB), the `pi-face-greeter` user service (lingering, `KillMode=mixed`), the labwc kiosk entry (`deploy/kiosk.sh` waits for the page), and screen blanking off. Ollama is removed only with `--remove-ollama`. Installed on the Pi; the service is active and serving.
 
 ### Step 13 — Weather and calendar tools
 - **Weather:** Open-Meteo (free, no API key); location (lat/lon) in `.env`. Tool `get_weather(when)`.

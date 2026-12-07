@@ -54,9 +54,10 @@ echo "==> Models"
 .venv/bin/pgf download-models
 
 echo "==> Persistent logs"
-if [[ ! -d /var/log/journal ]]; then
-  sudo mkdir -p /var/log/journal
-  sudo systemd-tmpfiles --create --prefix /var/log/journal
+journald_conf=/etc/systemd/journald.conf.d/50-pi-face-greeter.conf
+if [[ ! -f $journald_conf ]]; then
+  sudo mkdir -p "$(dirname "$journald_conf")"
+  printf '[Journal]\nStorage=persistent\nSystemMaxUse=200M\n' | sudo tee "$journald_conf" >/dev/null
   sudo systemctl restart systemd-journald
 fi
 
