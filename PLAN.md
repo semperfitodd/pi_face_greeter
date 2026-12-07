@@ -23,6 +23,24 @@ Roughly 6,800 lines across ~45 modules. Most of it gets replaced, not upgraded.
 
 ---
 
+## Pi baseline (recorded in Step 0, 2026-12-06)
+
+| Item | Value |
+|------|-------|
+| Board | Raspberry Pi 5 Model B Rev 1.1, 8 GB RAM, 117 GB SD (13% used), 53 °C idle |
+| OS | Raspberry Pi OS Trixie (Debian 13), aarch64, Python 3.13.5 |
+| Desktop | labwc (Wayland), signed in as `todd`; SSH key auth from the Mac works (`todd@192.168.1.124`) |
+| Display | **HDMI: Samsung C43J89x, 3840×1200** (the DSI 5" isn't connected), so the face UI must scale from 800×480 to ultrawide |
+| Camera | Camera Module 3 (imx708) detected on CSI |
+| Speaker | card 3: JMTek "USB PnP Audio Device" (playback + capture) |
+| Mic | card 2: TI PCM2902 "USB PnP Sound Device" (capture only) |
+| apt packages | `python3-picamera2` 0.3.39, `python3-opencv` 4.10.0 (has YuNet/SFace), `chromium` 156 |
+| Not installed | uv, Hailo driver (no `/dev/hailo*`), no greeter systemd unit, no labwc autostart |
+| Leftovers from v1 | Ollama + `llama3.2:1b` (1.3 GB) and `~/greeter.log`; removed in Step 12. The v1 checkout is gone from the Pi, so there are no enrolled photos to migrate. |
+| Data to migrate | Only `data/people_memory/todd.yaml` on the Mac (Step 3) |
+
+---
+
 ## Decisions (recommended, assumed "yes")
 
 | Decision | Choice | Why |
@@ -86,9 +104,8 @@ src/pi_face_greeter/
 
 ### Step 0 — Branch and baseline
 - Tag the current `main` as `v1-final`; do the work on a `v2` branch.
-- On the Pi, record: OS (`cat /etc/os-release`, expect Trixie), `python3 --version` (3.13), `rpicam-hello --list-cameras`, `aplay -l`, `arecord -l`.
-- Export any already-enrolled photos from `data/known_faces/` on the Pi (we re-embed them in Step 6, so nobody has to re-enroll from scratch).
-- **Done when:** tag pushed, Pi facts written into this file.
+- Record the Pi facts (see **Pi baseline** above).
+- **Done ✅:** `v1-final` tag and `v2` branch pushed; baseline recorded; no v1 photos exist on the Pi to export.
 
 ### Step 1 — Clean slate and tooling
 - Delete Kivy app, PIR, Ollama, the v1 wake word code, dlib, Haar cascade, validators, `docs/`, `.cursor/` rules, old scripts and tests.
@@ -104,8 +121,8 @@ src/pi_face_greeter/
 
 ### Step 3 — Storage (SQLite)
 - Tables: `people(id, name, greeting, cooldown_s, created_at)`, `face_embeddings(person_id, vector BLOB, source_photo)`, `facts(person_id, text, created_at)`, `visits(person_id, seen_at)`.
-- Migration from v1: import `people.yaml`, `data/people_memory/*.yaml`, and photos (embeddings are recomputed in Step 6).
-- **Done when:** store tests pass; the v1 import runs against a copy of the Pi's data.
+- Migration from v1: import `data/people_memory/todd.yaml` (facts). There are no v1 photos, so everyone enrolls fresh in Step 6.
+- **Done when:** store tests pass and `todd.yaml` imports.
 
 ### Step 4 — Camera
 - One `Camera` interface: Picamera2 on the Pi (apt package), OpenCV webcam on the Mac.
@@ -122,7 +139,6 @@ src/pi_face_greeter/
 
 ### Step 6 — Enrollment
 - `pgf enroll "Todd"`: capture ~10 frames at slightly different angles, keep only single-face frames, store embeddings.
-- Re-embed the v1 photos imported in Step 3.
 - Web enrollment comes in Step 10.
 - **Done when:** you and one family member are recognized reliably on the Mac.
 
@@ -231,7 +247,7 @@ src/pi_face_greeter/
 
 ## Open questions (answer when we reach the step)
 
-1. **Step 0:** Is the Pi already on Trixie, or does it need a reflash? A clean reflash is simplest.
+1. **Step 10:** Which screen is the robot's face: the Samsung ultrawide on HDMI, or will the 5" DSI touchscreen go back on? (Tap-to-talk needs a touchscreen.)
 2. **Step 9:** Keep the name **Freyja**? Any personality notes (funny, dry, formal)?
 3. **Step 9:** OK sending conversation **text** (not audio or images) to the Anthropic API? This needs an API key in `.env` on the Pi.
 4. **Step 11:** Should kids or guests get a different tone or topic limits?
