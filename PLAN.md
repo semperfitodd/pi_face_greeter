@@ -37,7 +37,7 @@ Roughly 6,800 lines across ~45 modules. Most of it gets replaced, not upgraded.
 | apt packages | `python3-picamera2` 0.3.39, `python3-opencv` 4.10.0 (has YuNet/SFace), `chromium` 156 |
 | Not installed | uv, Hailo driver (no `/dev/hailo*`), no greeter systemd unit, no labwc autostart |
 | Leftovers from v1 | Ollama + `llama3.2:1b` (1.3 GB) and `~/greeter.log`; removed in Step 12. The v1 checkout is gone from the Pi, so there are no enrolled photos to migrate. |
-| Data to migrate | Only `data/people_memory/todd.yaml` on the Mac (Step 3) |
+| Data to migrate | None (`todd.yaml` on the Mac has no facts; see Step 3) |
 
 ---
 
@@ -120,9 +120,9 @@ src/pi_face_greeter/
 - **Done ✅:** `config.py` (pydantic 2.14, pydantic-settings 2.16, typo-proof `extra=forbid`); `config/config.yaml` is gitignored with `config/config.yaml.example` committed (a test keeps it in sync with the defaults); `pgf config` prints the effective config with secrets shown only as set/not set. Brain defaults: `claude-haiku-5-5`, effort `low`, no temperature (the API rejects it).
 
 ### Step 3 — Storage (SQLite)
-- Tables: `people(id, name, greeting, cooldown_s, created_at)`, `face_embeddings(person_id, vector BLOB, source_photo)`, `facts(person_id, text, created_at)`, `visits(person_id, seen_at)`.
-- Migration from v1: import `data/people_memory/todd.yaml` (facts). There are no v1 photos, so everyone enrolls fresh in Step 6.
-- **Done when:** store tests pass and `todd.yaml` imports.
+- Tables: `people(id, name, status, greeting, cooldown_seconds, created_at)`, `face_embeddings(person_id, model, vector BLOB, created_at)`, `facts(person_id, text, created_at)`, `visits(person_id, seen_at, greeted)`.
+- No v1 import: `todd.yaml` has no facts (only a last-greeted date) and there are no v1 photos, so everyone, Todd included, starts fresh at enrollment in Step 6.
+- **Done ✅:** `store.py` on stdlib `sqlite3` (STRICT tables, WAL, foreign keys with cascade deletes, `PRAGMA user_version` migrations, thread-safe). Embeddings are tagged by model so CPU (SFace) and Hailo vectors never mix (Step 16). People have an `active`/`pending` status for unknown visitors (Step 11). The database lives at `data/pgf.db` (gitignored).
 
 ### Step 4 — Camera
 - One `Camera` interface: Picamera2 on the Pi (apt package), OpenCV webcam on the Mac.

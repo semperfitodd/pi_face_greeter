@@ -5,6 +5,7 @@ description = "Raspberry Pi robot face that recognizes people, greets them by na
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "numpy>=2.2",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "pyyaml>=6.0.4",
