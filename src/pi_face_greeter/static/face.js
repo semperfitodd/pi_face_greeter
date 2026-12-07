@@ -74,12 +74,18 @@ function handle(event) {
   }
 }
 
+let disconnected = false;
+
 function connect() {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
   const socket = new WebSocket(`${scheme}://${location.host}/ws`);
-  socket.onopen = () => { statusLine.textContent = ""; };
+  socket.onopen = () => {
+    if (disconnected) location.reload();
+    statusLine.textContent = "";
+  };
   socket.onmessage = (message) => handle(JSON.parse(message.data));
   socket.onclose = () => {
+    disconnected = true;
     statusLine.textContent = "Reconnecting…";
     setTimeout(connect, 2000);
   };
