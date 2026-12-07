@@ -24,7 +24,7 @@ LevelCallback = Callable[[float], None]
 
 CHUNK_SECONDS = 0.02
 LEVEL_GAIN = 4.0
-APLAY_BUFFER_MICROSECONDS = 100_000
+PLAYBACK_LATENCY = "100ms"
 CHIME_RATE = 22_050
 
 
@@ -62,28 +62,25 @@ class Player(ABC):
         """Play mono 16-bit audio; return False if `stop` interrupted it."""
 
 
-class AplayPlayer(Player):
-    """ALSA playback; `default` goes through PipeWire to the default output."""
+class PipeWirePlayer(Player):
+    """Streams to PipeWire with pw-cat: default output unless a target node is configured."""
 
-    def __init__(self, device: str) -> None:
-        self.device = device
+    def __init__(self, target: str | None) -> None:
+        self.target = target
 
     def play(self, pcm: Pcm, rate: int, on_level: LevelCallback, stop: threading.Event) -> bool:
         command = [
-            "aplay",
-            "-q",
-            "-D",
-            self.device,
-            "-t",
-            "raw",
-            "-f",
-            "S16_LE",
-            "-c",
-            "1",
-            "-r",
-            str(rate),
-            f"--buffer-time={APLAY_BUFFER_MICROSECONDS}",
+            "pw-cat",
+            "--playback",
+            "--raw",
+            "--format=s16",
+            "--channels=1",
+            f"--rate={rate}",
+            f"--latency={PLAYBACK_LATENCY}",
         ]
+        if self.target:
+            command.append(f"--target={self.target}")
+        command.append("-")
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         assert process.stdin is not None
         completed = True
@@ -104,7 +101,7 @@ class AplayPlayer(Player):
             process.wait()
             on_level(0.0)
         if completed and process.returncode != 0:
-            raise AudioOutError(f"aplay failed: {stderr.decode().strip()}")
+            raise AudioOutError(f"pw-cat failed: {stderr.decode().strip()}")
         return completed
 
 
@@ -137,11 +134,11 @@ class AfplayPlayer(Player):
 
 
 def default_player(config: AudioOutConfig) -> Player:
-    if shutil.which("aplay"):
-        return AplayPlayer(config.alsa_device or "default")
+    if shutil.which("pw-cat"):
+        return PipeWirePlayer(config.device)
     if shutil.which("afplay"):
         return AfplayPlayer()
-    raise AudioOutError("no audio player found (need aplay or afplay)")
+    raise AudioOutError("no audio player found (need pw-cat or afplay)")
 
 
 class Synthesizer:

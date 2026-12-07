@@ -11,10 +11,10 @@ from pi_face_greeter import audio_out
 from pi_face_greeter.audio_out import (
     CHIME_RATE,
     AfplayPlayer,
-    AplayPlayer,
     AudioOutError,
     LevelCallback,
     Pcm,
+    PipeWirePlayer,
     Player,
     Speaker,
     Synthesizer,
@@ -84,38 +84,45 @@ def popen(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], FakeProcess]
     return calls
 
 
-def test_aplay_streams_pcm_and_levels(popen: list[tuple[list[str], FakeProcess]]) -> None:
+def test_pipewire_streams_pcm_and_levels(popen: list[tuple[list[str], FakeProcess]]) -> None:
     levels: list[float] = []
     pcm = tone()
-    assert AplayPlayer("default").play(pcm, 1000, levels.append, threading.Event())
+    assert PipeWirePlayer(None).play(pcm, 1000, levels.append, threading.Event())
     command, process = popen[0]
-    assert command[:4] == ["aplay", "-q", "-D", "default"]
-    assert "-r" in command and command[command.index("-r") + 1] == "1000"
+    assert command[:2] == ["pw-cat", "--playback"]
+    assert "--rate=1000" in command
+    assert command[-1] == "-"
+    assert not any(arg.startswith("--target") for arg in command)
     assert process.stdin.getvalue() == pcm.astype("<i2").tobytes()
     assert len(levels) == 6 and levels[-1] == 0.0
     assert not process.killed
 
 
-def test_aplay_stop_kills(popen: list[tuple[list[str], FakeProcess]]) -> None:
+def test_pipewire_target(popen: list[tuple[list[str], FakeProcess]]) -> None:
+    PipeWirePlayer("alsa_output.usb").play(tone(), 1000, lambda _: None, threading.Event())
+    assert "--target=alsa_output.usb" in popen[0][0]
+
+
+def test_pipewire_stop_kills(popen: list[tuple[list[str], FakeProcess]]) -> None:
     stop = threading.Event()
     stop.set()
-    assert not AplayPlayer("default").play(tone(), 1000, lambda _: None, stop)
+    assert not PipeWirePlayer(None).play(tone(), 1000, lambda _: None, stop)
     assert popen[0][1].killed
 
 
-def test_aplay_error_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pipewire_error_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         audio_out.subprocess, "Popen", lambda *_, **__: FakeProcess(1, b"no such device")
     )
     with pytest.raises(AudioOutError, match="no such device"):
-        AplayPlayer("hw:9,0").play(tone(), 1000, lambda _: None, threading.Event())
+        PipeWirePlayer("nope").play(tone(), 1000, lambda _: None, threading.Event())
 
 
 def test_default_player_choice(monkeypatch: pytest.MonkeyPatch) -> None:
-    available: set[str] = {"aplay"}
+    available: set[str] = {"pw-cat"}
     monkeypatch.setattr(audio_out.shutil, "which", lambda name: name if name in available else None)
-    player = default_player(AudioOutConfig(alsa_device="plughw:3,0"))
-    assert isinstance(player, AplayPlayer) and player.device == "plughw:3,0"
+    player = default_player(AudioOutConfig(device="speaker"))
+    assert isinstance(player, PipeWirePlayer) and player.target == "speaker"
     available.clear()
     available.add("afplay")
     assert isinstance(default_player(AudioOutConfig()), AfplayPlayer)

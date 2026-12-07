@@ -44,13 +44,13 @@ class VisionConfig(Section):
 
 
 class AudioOutConfig(Section):
-    alsa_device: str | None = None
+    device: str | None = None
     voice: str = "en_US-lessac-high"
     length_scale: float = Field(1.0, ge=0.5, le=2.0)
 
 
 class AudioInConfig(Section):
-    alsa_device: str | None = None
+    device: str | None = None
     silence_seconds: float = Field(0.8, gt=0, le=5)
     start_timeout_seconds: float = Field(6.0, gt=0)
     max_utterance_seconds: float = Field(15.0, gt=0)
