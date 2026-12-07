@@ -54,6 +54,7 @@ class Microphone:
         self._subscribers: list[ChunkCallback] = []
         self._lock = threading.Lock()
         self._muted = threading.Event()
+        self._stopping = threading.Event()
         self.level = 0.0
         self.last_chunk_at = 0.0
 
@@ -75,6 +76,7 @@ class Microphone:
             return self
         if not shutil.which("pw-cat"):
             raise AudioInError("pw-cat not found; the microphone needs PipeWire")
+        self._stopping.clear()
         self._process = subprocess.Popen(
             self.command(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
         )
@@ -83,6 +85,7 @@ class Microphone:
         return self
 
     def stop(self) -> None:
+        self._stopping.set()
         if self._process is not None:
             self._process.kill()
             self._process.wait()
@@ -136,7 +139,8 @@ class Microphone:
                     callback(samples)
                 except Exception:
                     logger.exception("Microphone subscriber failed")
-        logger.warning("Microphone stream ended")
+        if not self._stopping.is_set():
+            logger.warning("Microphone stream ended unexpectedly")
 
 
 @dataclass(frozen=True)

@@ -59,10 +59,12 @@ class AudioInConfig(Section):
 
 class BrainConfig(Section):
     assistant_name: str = Field("Freyja", min_length=1)
+    owner_name: str | None = None
     model: str = "claude-haiku-5-5"
     effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
     max_tokens: int = Field(1024, ge=64)
     timeout_seconds: float = Field(15.0, gt=0)
+    greeting_timeout_seconds: float = Field(4.0, gt=0)
     max_turns: int = Field(12, ge=1)
 
 

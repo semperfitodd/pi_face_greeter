@@ -32,10 +32,12 @@ audio_in:
 
 brain:
   assistant_name: Freyja
+  owner_name: null         # whose office this is, e.g. Todd
   model: claude-haiku-5-5
   effort: low              # low | medium | high | xhigh | max
   max_tokens: 1024
   timeout_seconds: 15.0
+  greeting_timeout_seconds: 4.0  # fall back to a template greeting if Claude is slower
   max_turns: 12
 
 greeter:

@@ -1,3 +1,4 @@
+import io
 from pathlib import Path
 
 import pytest
@@ -61,3 +62,19 @@ def test_people_and_forget(project: Path, capsys: pytest.CaptureFixture[str]) ->
     assert not photo.exists()
     assert run(["forget", "Todd"]) == 1
     assert "Nobody named" in capsys.readouterr().err
+
+
+def test_chat_offline(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pi_face_greeter.store import DB_FILENAME, Store
+
+    with Store.open(project / "data" / DB_FILENAME) as store:
+        store.add_person("Todd")
+    monkeypatch.setattr("sys.stdin", io.StringIO("hello\n"))
+    assert run(["chat", "--as", "todd"]) == 0
+    out = capsys.readouterr().out
+    assert "not set" in out
+    assert "Freyja: Hi Todd! How's your day going?" in out
+    assert "can't reach my brain" in out
+    assert run(["chat", "--as", "Nobody"]) == 1

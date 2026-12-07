@@ -5,6 +5,7 @@ description = "Raspberry Pi robot face that recognizes people, greets them by na
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "anthropic>=2.17.0",
     "moonshine-voice>=0.1.6",
     "numpy>=2.2",
     "opencv-python-headless>=5.1.0.95",

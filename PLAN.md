@@ -147,12 +147,14 @@ src/pi_face_greeter/
 - Auto-pick the USB ALSA card (port the useful bits of `alsa_devices.py`), with a config override.
 - Stream sentence by sentence; emit an amplitude envelope over the event bus so the mouth moves in sync.
 - **Done when:** `pgf say "Hello Todd"` plays on the Pi's USB speaker.
+- **Done ✅:** `audio_out.py` plays through PipeWire (`pw-cat`), so the default USB speaker and its volume are used (ALSA `default` is HDMI on this Pi). Piper 1.9 with `en_US-lessac-high`, pinned and SHA-checked; real-time factor 0.61 on the Pi, first sentence starts in 0.55 s. Sentence streaming, a 20 ms mouth-level callback, a listening chime, and `pgf say`.
 
 ### Step 8 — Voice in (VAD + STT)
 - Mic stream at 16 kHz mono; **mic is muted while the robot speaks** (half duplex, so it never hears itself; Step 15 adds barge-in).
 - Benchmark Moonshine (tiny/small streaming) against faster-whisper on the Pi with your voice; keep the winner and delete the other.
 - End-of-utterance detection from the STT's VAD, with one `silence_seconds` setting instead of the current five knobs.
 - **Done when:** `pgf test-mic` transcribes a spoken sentence on the Pi in under ~1 s after you stop talking.
+- **Done ✅:** Moonshine `small` streaming won the Pi benchmark over faster-whisper and was kept; it has its own VAD, so there are no silence knobs. `audio_in.py` records through PipeWire with mute while speaking; name keyterms bias recognition. `pgf listen` and `pgf test-audio` (speaker → mic loopback) both pass on the Pi.
 
 ### Step 9 — Brain (Claude)
 - `anthropic` SDK (latest), model `claude-haiku-5-5`, streaming, prompt caching on the system prompt.
@@ -160,6 +162,7 @@ src/pi_face_greeter/
 - Tools: `remember_fact(person, fact)`, `end_conversation()`, plus `get_time`. Weather and calendar arrive in Step 13.
 - Offline/timeout fallback: canned lines, conversation ends gracefully.
 - **Done when:** `pgf chat --as Todd` holds a typed conversation that remembers a fact across runs.
+- **Done ✅ (live test waits on the API key):** `brain.py` streams replies sentence by sentence with a manual tool loop (`remember_fact`, `end_conversation`; the time is in the context, so no `get_time`), handles refusals, `max_tokens`, and API errors with a spoken offline line, and caches the stable system prompt. Greetings come from Claude with a 4 s timeout and fall back to a template. `pgf chat --as NAME` works offline today.
 
 ### Step 10 — Web UI (face + admin)
 - FastAPI + uvicorn; WebSocket pushes `state`, `mouth`, `transcript`, `faces` events.

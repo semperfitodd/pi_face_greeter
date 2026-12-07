@@ -4,6 +4,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 import cv2
 import yaml
@@ -17,11 +18,13 @@ from pi_face_greeter.audio_in import (
     download_stt_model,
 )
 from pi_face_greeter.audio_out import AudioOutError, Speaker, Synthesizer, default_player
+from pi_face_greeter.brain import Brain, build_context
 from pi_face_greeter.camera import CameraError, Image, encode_jpeg, open_camera
 from pi_face_greeter.config import Config, ConfigError, load_config
 from pi_face_greeter.enrollment import EnrollmentError, Progress, camera_frames, enroll, photo_path
 from pi_face_greeter.models import ModelError, ensure_model, models_dir, required_models
 from pi_face_greeter.store import DB_FILENAME, Store, StoreError
+from pi_face_greeter.tools import conversation_tools
 from pi_face_greeter.vision import (
     EMBEDDING_MODEL_ID,
     Arrived,
@@ -285,6 +288,42 @@ def _test_audio(args: argparse.Namespace, config: Config) -> int:
     return 0 if heard else 1
 
 
+def build_brain(config: Config) -> Brain:
+    key = config.secrets.anthropic_api_key
+    return Brain(config.brain, key.get_secret_value() if key else None)
+
+
+def _chat(args: argparse.Namespace, config: Config) -> int:
+    """Typed conversation, exactly as the robot would hold it once it recognizes someone."""
+    brain = build_brain(config)
+    if not brain.online:
+        print("ANTHROPIC_API_KEY is not set in .env; replies will be the offline line.")
+    with open_store(config) as store:
+        person = store.find_person(args.as_name) if args.as_name else None
+        if args.as_name and person is None:
+            print(f"No one named {args.as_name}. See: pgf people", file=sys.stderr)
+            return 1
+        now = datetime.now(UTC)
+        greeting = brain.greeting(build_context(store, person, now))
+        print(f"{config.brain.assistant_name}: {greeting}")
+        conversation = brain.converse(
+            build_context(store, person, now, greeting),
+            conversation_tools(store, person.id if person else None),
+        )
+        if person:
+            store.record_visit(person.id, greeted=True, at=now)
+        while not conversation.ended:
+            try:
+                text = input("you: ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                break
+            if text:
+                for sentence in conversation.reply(text):
+                    print(f"{config.brain.assistant_name}: {sentence}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pgf", description="Pi Face Greeter")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -325,6 +364,10 @@ def build_parser() -> argparse.ArgumentParser:
     audio = commands.add_parser("test-audio", help="speak a phrase and transcribe it via the mic")
     audio.add_argument("--phrase", default="The quick brown fox jumps over the lazy dog.")
     audio.set_defaults(handler=_test_audio)
+
+    chat = commands.add_parser("chat", help="type a conversation with the brain")
+    chat.add_argument("--as", dest="as_name", metavar="NAME", help="talk as an enrolled person")
+    chat.set_defaults(handler=_chat)
 
     commands.add_parser("people", help="list enrolled people").set_defaults(handler=_list_people)
 
