@@ -170,6 +170,7 @@ src/pi_face_greeter/
 - **Admin pages** (`/admin`, PIN from `.env`, session cookie, LAN-only bind): people list, add/rename/delete, enroll from the live camera preview, view and edit remembered facts, recent visits, live logs.
 - No build step: plain HTML, CSS, and a small amount of vanilla JS served as static files.
 - **Done when:** the face page animates on the Mac browser and enrollment from the admin page works.
+- **Done ✅:** FastAPI 0.165 + uvicorn 0.55. `events.py` fans events out from any thread to WebSocket clients (new clients get the latest state). Face page: SVG eyes that blink and follow the largest face, a mouth driven by the speech level, glow and dots per state, captions, tap to talk. Admin (`/admin`, PIN from `.env`, in-memory sessions, lockout after 5 wrong PINs): people with photos, rename, approve pending, custom greeting, facts, forget, recent visits, and enrollment with a live MJPEG preview through the shared `Enroller`. Checked in a browser against a scripted event feed; enrollment from the page with a real camera is checked with `pgf run` in Step 11.
 
 ### Step 11 — Orchestrator
 - The asyncio state machine wiring vision → greeting → listen → brain → speak.

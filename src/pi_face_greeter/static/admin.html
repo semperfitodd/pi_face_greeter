@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pi Face Greeter admin</title>
+  <link rel="stylesheet" href="/static/admin.css">
+</head>
+<body>
+  <header>
+    <h1>Pi Face Greeter</h1>
+    <nav><a href="/">Face</a> <button id="logout" hidden>Log out</button></nav>
+  </header>
+
+  <main>
+    <section id="login" hidden>
+      <h2>Admin login</h2>
+      <form id="login-form">
+        <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" required>
+        <button>Log in</button>
+      </form>
+      <p class="error" id="login-error"></p>
+    </section>
+
+    <div id="admin" hidden>
+      <section>
+        <h2>Add or re-enroll a face</h2>
+        <form id="enroll-form">
+          <input id="enroll-name" placeholder="Name" maxlength="60" required>
+          <label><input id="enroll-replace" type="checkbox"> Replace old samples</label>
+          <button id="enroll-start">Start</button>
+        </form>
+        <div id="enroll-panel" hidden>
+          <img id="preview" alt="Live camera">
+          <div>
+            <progress id="enroll-progress" max="10" value="0"></progress>
+            <p id="enroll-message"></p>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>People</h2>
+        <div id="people"></div>
+      </section>
+
+      <section>
+        <h2>Recent visits</h2>
+        <ul id="visits"></ul>
+      </section>
+    </div>
+  </main>
+
+  <template id="person-template">
+    <article class="person">
+      <img class="photo" alt="">
+      <div class="details">
+        <div class="row">
+          <input class="name" maxlength="60" aria-label="Name">
+          <span class="badge"></span>
+        </div>
+        <p class="meta"></p>
+        <input class="greeting" maxlength="200" placeholder="Custom greeting (optional)" aria-label="Greeting">
+        <details class="facts">
+          <summary></summary>
+          <ul></ul>
+          <form class="fact-form"><input maxlength="200" placeholder="Add a fact" required><button>Add</button></form>
+        </details>
+        <div class="actions">
+          <button class="approve" hidden>Approve</button>
+          <button class="danger delete">Forget</button>
+        </div>
+      </div>
+    </article>
+  </template>
+
+  <script src="/static/admin.js"></script>
+</body>
+</html>

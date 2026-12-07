@@ -28,10 +28,10 @@ from pi_face_greeter.tools import conversation_tools
 from pi_face_greeter.vision import (
     EMBEDDING_MODEL_ID,
     Arrived,
-    Matcher,
     OpenCVFaceModel,
     TrackedFace,
     VisionPipeline,
+    build_matcher,
 )
 
 Handler = Callable[[argparse.Namespace, Config], int]
@@ -88,14 +88,6 @@ def open_store(config: Config) -> Store:
     return Store.open(config.data_path / DB_FILENAME)
 
 
-def build_matcher(store: Store, config: Config) -> Matcher:
-    return Matcher(
-        store.load_embeddings(EMBEDDING_MODEL_ID),
-        config.vision.match_threshold,
-        config.vision.match_margin,
-    )
-
-
 def annotate(image: Image, faces: list[TrackedFace], names: dict[int, str]) -> Image:
     out = image.copy()
     for face in faces:
@@ -119,7 +111,7 @@ def _test_vision(args: argparse.Namespace, config: Config) -> int:
         return 1
     with open_store(config) as store:
         names = {p.id: p.name for p in store.list_people()}
-        pipeline = VisionPipeline(model, build_matcher(store, config), config.vision)
+        pipeline = VisionPipeline(model, build_matcher(store, config.vision), config.vision)
     print(f"Watching for {args.seconds:.0f}s; {pipeline.matcher.people} people enrolled.")
     frames, busy, faces_seen = 0, 0.0, 0
     camera = open_camera(config.camera)
@@ -175,7 +167,7 @@ def _enroll(args: argparse.Namespace, config: Config) -> int:
                 frames=camera_frames(camera, args.timeout),
                 model=model,
                 store=store,
-                matcher=build_matcher(store, config),
+                matcher=build_matcher(store, config.vision),
                 data_path=config.data_path,
                 count=args.count,
                 threshold=config.vision.match_threshold,

@@ -1,3 +1,6 @@
+import itertools
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -195,3 +198,52 @@ def test_reenrolling_same_person_is_allowed(store: Store, tmp_path: Path) -> Non
         threshold=THRESHOLD,
     )
     assert saved == 3
+
+
+def test_enroller_runs_in_background(store: Store, tmp_path: Path) -> None:
+    from test_camera import FakeCamera
+
+    from pi_face_greeter.config import CameraConfig, VisionConfig
+    from pi_face_greeter.enrollment import Enroller
+
+    script = person_script(TODD, 256)
+    images = (np.full((480, 640, 3), i % 256, dtype=np.uint8) for i in itertools.count())
+    done = threading.Event()
+    with FakeCamera(CameraConfig(fps=30), images) as camera:
+        enroller = Enroller(
+            camera=camera,
+            model=FrameModel(script),
+            store=store,
+            config=VisionConfig(),
+            data_path=tmp_path,
+            on_done=done.set,
+        )
+        assert enroller.start("Todd", count=3, timeout=10)
+        assert not enroller.start("Sam")
+        assert done.wait(10)
+    status = enroller.status
+    assert status and not status.running and status.error is None
+    assert (status.name, status.saved) == ("Todd", 3)
+    assert store.find_person("Todd") is not None
+
+
+def test_enroller_reports_failure(store: Store, tmp_path: Path) -> None:
+    from test_camera import FakeCamera
+
+    from pi_face_greeter.config import CameraConfig, VisionConfig
+    from pi_face_greeter.enrollment import Enroller
+
+    images = (np.zeros((480, 640, 3), dtype=np.uint8) for _ in itertools.count())
+    with FakeCamera(CameraConfig(fps=30), images) as camera:
+        enroller = Enroller(
+            camera=camera,
+            model=FrameModel([[]]),
+            store=store,
+            config=VisionConfig(),
+            data_path=tmp_path,
+        )
+        enroller.start("Todd", count=3, timeout=0.5)
+        deadline = time.monotonic() + 5
+        while (status := enroller.status) and status.running and time.monotonic() < deadline:
+            time.sleep(0.05)
+    assert status and status.error

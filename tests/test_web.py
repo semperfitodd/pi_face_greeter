@@ -1,0 +1,156 @@
+import asyncio
+from collections.abc import Iterator
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from pi_face_greeter.config import load_config
+from pi_face_greeter.enrollment import photo_path
+from pi_face_greeter.events import EventBus
+from pi_face_greeter.store import Store
+from pi_face_greeter.web import MAX_LOGIN_FAILURES, Services, Sessions, create_app
+
+PIN = "4321"
+
+
+@pytest.fixture
+def services(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Services]:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("ADMIN_PIN", PIN)
+    config = load_config(tmp_path)
+    with Store.open(tmp_path / "pgf.db") as store:
+        yield Services(config=config, store=store, bus=EventBus())
+
+
+@pytest.fixture
+def client(services: Services) -> Iterator[TestClient]:
+    with TestClient(create_app(services)) as test_client:
+        yield test_client
+
+
+def login(client: TestClient) -> None:
+    assert client.post("/api/login", json={"pin": PIN}).status_code == 204
+
+
+def test_pages_are_served(client: TestClient) -> None:
+    assert "Robot face" in client.get("/").text
+    assert "admin" in client.get("/admin").text
+    assert client.get("/static/face.js").status_code == 200
+
+
+def test_admin_api_requires_login(client: TestClient) -> None:
+    assert client.get("/api/people").status_code == 401
+    assert client.post("/api/login", json={"pin": "0000"}).status_code == 401
+    assert client.get("/api/session").json() == {"enabled": True, "logged_in": False}
+    login(client)
+    assert client.get("/api/session").json()["logged_in"] is True
+    assert client.get("/api/people").json() == []
+    client.post("/api/logout")
+    assert client.get("/api/people").status_code == 401
+
+
+def test_admin_disabled_without_pin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ADMIN_PIN", raising=False)
+    with Store.open(tmp_path / "pgf.db") as store:
+        services = Services(config=load_config(tmp_path), store=store, bus=EventBus())
+        with TestClient(create_app(services)) as client:
+            assert client.get("/api/session").json()["enabled"] is False
+            assert client.post("/api/login", json={"pin": ""}).status_code == 503
+
+
+def test_sessions_lock_out_after_failures() -> None:
+    sessions = Sessions(PIN)
+    for _ in range(MAX_LOGIN_FAILURES):
+        assert sessions.login("bad", now=0.0) is None
+    assert sessions.login(PIN, now=1.0) is None
+    token = sessions.login(PIN, now=100.0)
+    assert token and sessions.valid(token, now=101.0)
+    assert not sessions.valid(token, now=100.0 + 13 * 3600)
+
+
+def test_people_crud(client: TestClient, services: Services) -> None:
+    changes: list[str] = []
+    services.on_people_changed = lambda: changes.append("changed")
+    ava = services.store.add_person("Ava", status="pending")
+    services.store.add_embedding(ava.id, "sface-2021dec", np.ones(128, dtype=np.float32))
+    login(client)
+
+    [person] = client.get("/api/people").json()
+    assert person["name"] == "Ava"
+    assert person["status"] == "pending"
+    assert person["samples"] == 1
+
+    updated = client.patch(
+        f"/api/people/{ava.id}", json={"status": "active", "greeting": "Hey Ava!", "name": "Ava B"}
+    ).json()
+    assert (updated["status"], updated["greeting"], updated["name"]) == (
+        "active",
+        "Hey Ava!",
+        "Ava B",
+    )
+    assert client.patch(f"/api/people/{ava.id}", json={"greeting": ""}).json()["greeting"] is None
+
+    services.store.add_person("Ben")
+    assert client.patch(f"/api/people/{ava.id}", json={"name": "ben"}).status_code == 409
+    assert client.patch("/api/people/999", json={"name": "X"}).status_code == 404
+
+    photo = photo_path(services.config.data_path, ava.id)
+    photo.parent.mkdir(parents=True)
+    photo.write_bytes(b"jpeg")
+    assert client.get(f"/api/people/{ava.id}/photo").content == b"jpeg"
+    assert client.delete(f"/api/people/{ava.id}").status_code == 204
+    assert not photo.exists()
+    assert [p["name"] for p in client.get("/api/people").json()] == ["Ben"]
+    assert changes == ["changed"] * 3
+
+
+def test_facts_and_visits(client: TestClient, services: Services) -> None:
+    ava = services.store.add_person("Ava")
+    services.store.record_visit(ava.id, greeted=True)
+    login(client)
+    assert client.post(f"/api/people/{ava.id}/facts", json={"text": "Plays hockey."}).json() == {
+        "added": True
+    }
+    [fact] = client.get(f"/api/people/{ava.id}/facts").json()
+    assert fact["text"] == "Plays hockey."
+    assert client.delete(f"/api/facts/{fact['id']}").status_code == 204
+    assert client.get(f"/api/people/{ava.id}/facts").json() == []
+    [visit] = client.get("/api/visits").json()
+    assert (visit["name"], visit["greeted"]) == ("Ava", True)
+
+
+def test_enroll_and_camera_need_a_camera(client: TestClient) -> None:
+    login(client)
+    assert client.post("/api/enroll", json={"name": "Ava"}).status_code == 503
+    assert client.get("/api/enroll").json() is None
+    assert client.get("/api/camera.mjpg").status_code == 503
+
+
+def test_talk(client: TestClient, services: Services) -> None:
+    assert client.post("/api/talk").status_code == 503
+    taps: list[bool] = []
+    services.on_talk = lambda: taps.append(True)
+    assert client.post("/api/talk").status_code == 204
+    assert taps == [True]
+
+
+def test_websocket_gets_sticky_and_live_events(client: TestClient, services: Services) -> None:
+    services.bus.publish("state", state="idle")
+    services.bus.publish("mouth", level=0.5)
+    with client.websocket_connect("/ws") as socket:
+        assert socket.receive_json() == {"type": "state", "state": "idle"}
+        services.bus.publish("mouth", level=0.7)
+        assert socket.receive_json() == {"type": "mouth", "level": 0.7}
+
+
+async def test_bus_drops_oldest_when_full() -> None:
+    bus = EventBus()
+    bus.bind(asyncio.get_running_loop())
+    async with bus.subscribe() as queue:
+        for level in range(300):
+            bus.publish("mouth", level=level)
+        await asyncio.sleep(0)
+        assert queue.qsize() == 256
+        assert (await queue.get())["level"] == 44

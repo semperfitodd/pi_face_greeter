@@ -12,7 +12,7 @@ import numpy.typing as npt
 from pi_face_greeter.camera import Image
 from pi_face_greeter.config import VisionConfig
 from pi_face_greeter.models import SFACE, YUNET, require_model
-from pi_face_greeter.store import Embeddings
+from pi_face_greeter.store import Embeddings, Store
 
 Vector = npt.NDArray[np.float32]
 
@@ -274,3 +274,9 @@ class VisionPipeline:
         for track in self._tracks.values():
             track.votes.clear()
             track.decided, track.person_id, track.best_score = False, None, 0.0
+
+
+def build_matcher(store: Store, config: VisionConfig) -> Matcher:
+    return Matcher(
+        store.load_embeddings(EMBEDDING_MODEL_ID), config.match_threshold, config.match_margin
+    )

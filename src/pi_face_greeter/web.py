@@ -1,0 +1,316 @@
+"""FastAPI app: the robot face page, the PIN-protected admin pages, and their JSON API."""
+
+import asyncio
+import hmac
+import logging
+import secrets
+import threading
+import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+import uvicorn
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Response, WebSocket
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from starlette.websockets import WebSocketDisconnect
+
+from pi_face_greeter.camera import Camera, CameraError, encode_jpeg
+from pi_face_greeter.config import Config, WebConfig
+from pi_face_greeter.enrollment import Enroller, photo_path
+from pi_face_greeter.events import EventBus
+from pi_face_greeter.store import DuplicateNameError, Person, Store, UnknownPersonError
+from pi_face_greeter.vision import EMBEDDING_MODEL_ID
+
+logger = logging.getLogger(__name__)
+
+STATIC_DIR = Path(__file__).parent / "static"
+SESSION_COOKIE = "pgf_session"
+SESSION_SECONDS = 12 * 3600
+MAX_LOGIN_FAILURES = 5
+LOCKOUT_SECONDS = 60.0
+PREVIEW_FPS = 6
+
+
+class Sessions:
+    """In-memory admin sessions; a restart logs everyone out."""
+
+    def __init__(self, pin: str | None) -> None:
+        self._pin = pin
+        self._sessions: dict[str, float] = {}
+        self._failures = 0
+        self._locked_until = 0.0
+        self._lock = threading.Lock()
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self._pin)
+
+    def login(self, pin: str, now: float | None = None) -> str | None:
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            if not self._pin or now < self._locked_until:
+                return None
+            if not hmac.compare_digest(pin.encode(), self._pin.encode()):
+                self._failures += 1
+                if self._failures >= MAX_LOGIN_FAILURES:
+                    self._failures = 0
+                    self._locked_until = now + LOCKOUT_SECONDS
+                return None
+            self._failures = 0
+            token = secrets.token_urlsafe(32)
+            self._sessions[token] = now + SESSION_SECONDS
+            return token
+
+    def valid(self, token: str | None, now: float | None = None) -> bool:
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            expires = self._sessions.get(token or "")
+            if expires is None:
+                return False
+            if expires < now:
+                del self._sessions[token or ""]
+                return False
+            return True
+
+    def logout(self, token: str | None) -> None:
+        with self._lock:
+            self._sessions.pop(token or "", None)
+
+
+@dataclass
+class Services:
+    config: Config
+    store: Store
+    bus: EventBus
+    camera: Camera | None = None
+    enroller: Enroller | None = None
+    on_talk: Callable[[], None] | None = None
+    on_people_changed: Callable[[], None] = field(default=lambda: None)
+
+
+class Login(BaseModel):
+    pin: str = Field(max_length=64)
+
+
+class PersonUpdate(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=60)
+    status: Literal["active", "pending"] | None = None
+    greeting: str | None = Field(None, max_length=200)
+    """An empty string clears the custom greeting."""
+
+
+class NewFact(BaseModel):
+    text: str = Field(min_length=1, max_length=200)
+
+
+class EnrollRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    replace: bool = False
+
+
+def person_json(store: Store, data_path: Path, person: Person) -> dict[str, Any]:
+    last = store.last_visit(person.id)
+    return {
+        "id": person.id,
+        "name": person.name,
+        "status": person.status,
+        "greeting": person.greeting,
+        "samples": store.count_embeddings(person.id, EMBEDDING_MODEL_ID),
+        "facts": len(store.list_facts(person.id)),
+        "last_seen": last.seen_at.isoformat() if last else None,
+        "has_photo": photo_path(data_path, person.id).exists(),
+    }
+
+
+async def mjpeg(camera: Camera) -> AsyncIterator[bytes]:
+    seq = -1
+    while True:
+        try:
+            frame = await asyncio.to_thread(camera.wait_for_frame, seq)
+        except CameraError:
+            return
+        seq = frame.seq
+        jpeg = await asyncio.to_thread(encode_jpeg, frame.image, 70)
+        yield (
+            b"--frame\r\nContent-Type: image/jpeg\r\n"
+            + f"Content-Length: {len(jpeg)}\r\n\r\n".encode()
+            + jpeg
+            + b"\r\n"
+        )
+        await asyncio.sleep(1 / PREVIEW_FPS)
+
+
+def create_app(services: Services) -> FastAPI:
+    pin = services.config.secrets.admin_pin
+    sessions = Sessions(pin.get_secret_value() if pin else None)
+    store, data_path = services.store, services.config.data_path
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        services.bus.bind(asyncio.get_running_loop())
+        yield
+
+    app = FastAPI(title="Pi Face Greeter", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    def admin(pgf_session: Annotated[str | None, Cookie()] = None) -> None:
+        if not sessions.valid(pgf_session):
+            raise HTTPException(401, "Log in first")
+
+    Admin = Depends(admin)
+
+    def person_or_404(person_id: int) -> Person:
+        try:
+            return store.get_person(person_id)
+        except UnknownPersonError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.get("/", include_in_schema=False)
+    def face_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "face.html")
+
+    @app.get("/admin", include_in_schema=False)
+    def admin_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "admin.html")
+
+    @app.websocket("/ws")
+    async def events(socket: WebSocket) -> None:
+        await socket.accept()
+        async with services.bus.subscribe() as queue:
+            try:
+                while True:
+                    await socket.send_json(await queue.get())
+            except (WebSocketDisconnect, RuntimeError):
+                return
+
+    @app.post("/api/talk", status_code=204)
+    def talk() -> None:
+        if services.on_talk is None:
+            raise HTTPException(503, "Conversation is not running")
+        services.on_talk()
+
+    @app.get("/api/session")
+    def session(pgf_session: Annotated[str | None, Cookie()] = None) -> dict[str, bool]:
+        return {"enabled": sessions.enabled, "logged_in": sessions.valid(pgf_session)}
+
+    @app.post("/api/login", status_code=204)
+    def login(body: Login, response: Response) -> None:
+        if not sessions.enabled:
+            raise HTTPException(503, "Set ADMIN_PIN in .env to enable the admin pages")
+        token = sessions.login(body.pin)
+        if token is None:
+            raise HTTPException(401, "Wrong PIN (or too many tries; wait a minute)")
+        response.set_cookie(
+            SESSION_COOKIE, token, max_age=SESSION_SECONDS, httponly=True, samesite="strict"
+        )
+
+    @app.post("/api/logout", status_code=204)
+    def logout(response: Response, pgf_session: Annotated[str | None, Cookie()] = None) -> None:
+        sessions.logout(pgf_session)
+        response.delete_cookie(SESSION_COOKIE)
+
+    @app.get("/api/people", dependencies=[Admin])
+    def people() -> list[dict[str, Any]]:
+        return [person_json(store, data_path, p) for p in store.list_people()]
+
+    @app.patch("/api/people/{person_id}", dependencies=[Admin])
+    def update_person(person_id: int, body: PersonUpdate) -> dict[str, Any]:
+        person_or_404(person_id)
+        try:
+            person = store.update_person(
+                person_id,
+                name=body.name,
+                status=body.status,
+                greeting=body.greeting or None,
+                clear_greeting=body.greeting == "",
+            )
+        except DuplicateNameError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        services.on_people_changed()
+        return person_json(store, data_path, person)
+
+    @app.delete("/api/people/{person_id}", status_code=204, dependencies=[Admin])
+    def delete_person(person_id: int) -> None:
+        person_or_404(person_id)
+        store.delete_person(person_id)
+        photo_path(data_path, person_id).unlink(missing_ok=True)
+        services.on_people_changed()
+
+    @app.get("/api/people/{person_id}/photo", dependencies=[Admin])
+    def photo(person_id: int) -> FileResponse:
+        path = photo_path(data_path, person_id)
+        if not path.exists():
+            raise HTTPException(404, "No photo")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/people/{person_id}/facts", dependencies=[Admin])
+    def facts(person_id: int) -> list[dict[str, Any]]:
+        person_or_404(person_id)
+        return [{"id": f.id, "text": f.text} for f in store.list_facts(person_id)]
+
+    @app.post("/api/people/{person_id}/facts", status_code=201, dependencies=[Admin])
+    def add_fact(person_id: int, body: NewFact) -> dict[str, bool]:
+        person_or_404(person_id)
+        return {"added": store.add_fact(person_id, body.text)}
+
+    @app.delete("/api/facts/{fact_id}", status_code=204, dependencies=[Admin])
+    def delete_fact(fact_id: int) -> None:
+        store.delete_fact(fact_id)
+
+    @app.get("/api/visits", dependencies=[Admin])
+    def visits() -> list[dict[str, Any]]:
+        names = {p.id: p.name for p in store.list_people()}
+        return [
+            {
+                "name": names.get(v.person_id, "?"),
+                "seen_at": v.seen_at.isoformat(),
+                "greeted": v.greeted,
+            }
+            for v in store.recent_visits()
+        ]
+
+    @app.post("/api/enroll", status_code=202, dependencies=[Admin])
+    def start_enroll(body: EnrollRequest) -> None:
+        if services.enroller is None:
+            raise HTTPException(503, "No camera available for enrollment")
+        if not services.enroller.start(body.name, replace=body.replace):
+            raise HTTPException(409, "An enrollment is already running")
+
+    @app.get("/api/enroll", dependencies=[Admin])
+    def enroll_status() -> dict[str, Any] | None:
+        status = services.enroller.status if services.enroller else None
+        if status is None:
+            return None
+        return {
+            "name": status.name,
+            "running": status.running,
+            "captured": status.progress.captured,
+            "target": status.progress.target,
+            "message": status.progress.message,
+            "error": status.error,
+            "saved": status.saved,
+        }
+
+    @app.get("/api/camera.mjpg", dependencies=[Admin])
+    def camera_preview() -> StreamingResponse:
+        if services.camera is None:
+            raise HTTPException(503, "No camera")
+        return StreamingResponse(
+            mjpeg(services.camera), media_type="multipart/x-mixed-replace; boundary=frame"
+        )
+
+    return app
+
+
+async def serve(app: FastAPI, config: WebConfig) -> None:
+    server = uvicorn.Server(
+        uvicorn.Config(app, host=config.host, port=config.port, log_level="warning")
+    )
+    await server.serve()

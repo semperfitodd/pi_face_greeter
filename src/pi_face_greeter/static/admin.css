@@ -1,0 +1,91 @@
+:root {
+  --bg: #0b1020;
+  --panel: #141b31;
+  --line: #26304d;
+  --text: #e6ecf8;
+  --muted: #8d9bbb;
+  --accent: #5aa9ff;
+  --ok: #3ddc97;
+  --warn: #ffb84d;
+  --danger: #ff6b6b;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+h1 { font-size: 18px; margin: 0; }
+h2 { font-size: 16px; margin: 0 0 12px; }
+a { color: var(--accent); }
+
+main { max-width: 900px; margin: 0 auto; padding: 20px; }
+
+section {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 20px;
+}
+
+input, button {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
+input[type="checkbox"] { padding: 0; }
+button { cursor: pointer; background: #1f2a48; }
+button:hover { border-color: var(--accent); }
+button.danger { color: var(--danger); }
+form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+.error { color: var(--danger); min-height: 1.2em; }
+
+#enroll-panel { display: flex; gap: 16px; margin-top: 12px; flex-wrap: wrap; }
+#preview { width: 320px; max-width: 100%; border-radius: 8px; background: #000; }
+#enroll-progress { width: 220px; }
+
+.person {
+  display: flex;
+  gap: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.person:first-child { border-top: none; }
+.photo { width: 88px; height: 88px; object-fit: cover; border-radius: 8px; background: #000; }
+.details { flex: 1; display: grid; gap: 6px; }
+.row { display: flex; gap: 8px; align-items: center; }
+.name { font-weight: 600; }
+.greeting { width: 100%; }
+.meta { margin: 0; color: var(--muted); font-size: 13px; }
+.badge { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid currentColor; }
+.badge.active { color: var(--ok); }
+.badge.pending { color: var(--warn); }
+.facts ul { margin: 6px 0; padding-left: 18px; }
+.facts li button { margin-left: 6px; padding: 0 6px; font-size: 12px; }
+.actions { display: flex; gap: 8px; }
+
+#visits { margin: 0; padding-left: 18px; color: var(--muted); }
+
+.photo:not([src]) {
+  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 88 88'%3E%3Crect width='88' height='88' fill='%231f2a48'/%3E%3Ccircle cx='44' cy='34' r='16' fill='%238d9bbb'/%3E%3Cpath d='M14 84c4-20 18-28 30-28s26 8 30 28z' fill='%238d9bbb'/%3E%3C/svg%3E");
+}

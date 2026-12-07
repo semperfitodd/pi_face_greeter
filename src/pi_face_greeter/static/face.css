@@ -1,0 +1,78 @@
+:root {
+  --bg: #0b1020;
+  --eye: #eaf2ff;
+  --pupil: #16223d;
+  --accent: #5aa9ff;
+}
+
+body[data-state="listening"] { --accent: #3ddc97; }
+body[data-state="thinking"] { --accent: #ffb84d; }
+body[data-state="speaking"] { --accent: #5aa9ff; }
+body[data-state="sleeping"] { --accent: #2a3350; }
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--eye);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  cursor: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#face { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+.glow-inner { stop-color: var(--accent); stop-opacity: 0.18; transition: stop-color 0.4s; }
+.glow-outer { stop-color: var(--bg); stop-opacity: 0; }
+.aura { opacity: 0.25; transition: opacity 0.6s; }
+body[data-state="listening"] .aura,
+body[data-state="speaking"] .aura { opacity: 1; }
+
+.sclera { fill: var(--eye); }
+.pupil circle { fill: var(--pupil); }
+.pupil .shine { fill: #ffffff; opacity: 0.85; }
+.lid { fill: var(--bg); }
+
+#mouth {
+  fill: var(--pupil);
+  stroke: var(--eye);
+  stroke-width: 10;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#thinking circle { fill: var(--accent); opacity: 0; }
+body[data-state="thinking"] #thinking circle { animation: dot 1.2s infinite ease-in-out; }
+body[data-state="thinking"] #thinking circle:nth-child(2) { animation-delay: 0.2s; }
+body[data-state="thinking"] #thinking circle:nth-child(3) { animation-delay: 0.4s; }
+
+@keyframes dot {
+  0%, 100% { opacity: 0.15; transform: translateY(0); }
+  50% { opacity: 1; transform: translateY(-8px); }
+}
+
+#caption {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  bottom: 2%;
+  text-align: center;
+  font-size: clamp(14px, 3.2vh, 32px);
+  line-height: 1.3;
+}
+
+#caption p { margin: 0.2em 0; min-height: 1.3em; transition: opacity 0.4s; }
+#heard { color: #9fb0d0; font-style: italic; }
+#said { color: var(--eye); }
+
+#status {
+  position: absolute;
+  top: 1.5vh;
+  right: 2vw;
+  font-size: clamp(11px, 1.8vh, 18px);
+  color: #6b7a99;
+}

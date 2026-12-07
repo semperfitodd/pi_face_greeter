@@ -1,5 +1,7 @@
 """Capture face samples for one person and store them as embeddings plus a profile photo."""
 
+import logging
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -7,9 +9,19 @@ from pathlib import Path
 
 import numpy as np
 
-from pi_face_greeter.camera import Camera, Image, encode_jpeg
-from pi_face_greeter.store import Person, Store
-from pi_face_greeter.vision import EMBEDDING_MODEL_ID, Detection, FaceModel, Matcher, Vector
+from pi_face_greeter.camera import Camera, CameraError, Image, encode_jpeg
+from pi_face_greeter.config import VisionConfig
+from pi_face_greeter.store import Person, Store, StoreError
+from pi_face_greeter.vision import (
+    EMBEDDING_MODEL_ID,
+    Detection,
+    FaceModel,
+    Matcher,
+    Vector,
+    build_matcher,
+)
+
+logger = logging.getLogger(__name__)
 
 DUPLICATE_SIMILARITY = 0.97
 """Samples closer than this to one already taken add nothing; ask for a new pose instead."""
@@ -145,3 +157,84 @@ def enroll(
     samples = consistent_samples(collect_samples(frames, model, count, on_progress), threshold)
     check_not_someone_else(samples, matcher, existing, {p.id: p.name for p in store.list_people()})
     return save_enrollment(store, data_path, name, samples, replace=replace), len(samples)
+
+
+@dataclass(frozen=True)
+class EnrollStatus:
+    name: str
+    running: bool
+    progress: Progress
+    error: str | None = None
+    saved: int = 0
+
+
+class Enroller:
+    """Runs one enrollment at a time in the background against a shared camera."""
+
+    def __init__(
+        self,
+        *,
+        camera: Camera,
+        model: FaceModel,
+        store: Store,
+        config: VisionConfig,
+        data_path: Path,
+        on_done: Callable[[], None] = lambda: None,
+    ) -> None:
+        self._camera = camera
+        self._model = model
+        self._store = store
+        self._config = config
+        self._data_path = data_path
+        self._on_done = on_done
+        self._lock = threading.Lock()
+        self._status: EnrollStatus | None = None
+
+    @property
+    def status(self) -> EnrollStatus | None:
+        return self._status
+
+    def start(
+        self, name: str, *, count: int = 10, timeout: float = 60.0, replace: bool = False
+    ) -> bool:
+        with self._lock:
+            if self._status and self._status.running:
+                return False
+            self._status = EnrollStatus(name, True, Progress(0, count, "Look at the camera"))
+        threading.Thread(
+            target=self._run, args=(name, count, timeout, replace), daemon=True, name="enroll"
+        ).start()
+        return True
+
+    def _set_progress(self, progress: Progress) -> None:
+        assert self._status is not None
+        self._status = EnrollStatus(self._status.name, True, progress)
+
+    def _run(self, name: str, count: int, timeout: float, replace: bool) -> None:
+        assert self._status is not None
+        try:
+            person, saved = enroll(
+                name=name,
+                frames=camera_frames(self._camera, timeout),
+                model=self._model,
+                store=self._store,
+                matcher=build_matcher(self._store, self._config),
+                data_path=self._data_path,
+                count=count,
+                threshold=self._config.match_threshold,
+                replace=replace,
+                on_progress=self._set_progress,
+            )
+        except (CameraError, EnrollmentError, StoreError, ValueError) as exc:
+            logger.warning("Enrollment of %s failed: %s", name, exc)
+            self._status = EnrollStatus(name, False, self._status.progress, str(exc))
+            return
+        except Exception as exc:
+            logger.exception("Enrollment of %s crashed", name)
+            self._status = EnrollStatus(
+                name, False, self._status.progress, f"internal error: {exc}"
+            )
+            return
+        logger.info("Enrolled %s with %d samples", person.name, saved)
+        self._status = EnrollStatus(person.name, False, self._status.progress, saved=saved)
+        self._on_done()
