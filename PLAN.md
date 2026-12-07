@@ -181,12 +181,14 @@ src/pi_face_greeter/
   - Nobody in frame for `presence_grace_seconds`: say goodbye and return to idle.
 - Max turns and silence timeout end the conversation.
 - **Done when:** a full walk-in → greet → 3-turn chat → walk-out loop works on the Mac end to end.
+- **Done ✅ (walk-in test is on the physical checklist):** `orchestrator.py` runs vision on its own thread and conversations on another, with the web server on asyncio. Known people are greeted (custom greeting or Claude), recent visitors get a smile, strangers are asked their name and saved as **pending** with their face samples and photo (`learn_name` tool), and conversations end on goodbye, two silences, max turns, or walking away. `pgf run` starts everything; it runs on the Pi (PipeWire audio), starts in about 4 s, and streams face events to the page. Fake-driven tests cover each path.
 
 ### Step 12 — Pi deployment
 - `scripts/install.sh` (`set -euo pipefail`, idempotent): apt packages (`python3-picamera2`, `python3-opencv`, `chromium`, `libportaudio2`, ALSA utils), install uv, `uv venv --system-site-packages`, `uv sync`, download models and voice, create `.env` from the example if it's missing.
 - systemd **user** unit `pi-face-greeter.service` (backend) plus a labwc autostart entry for `chromium --kiosk http://localhost:8000`, with screen blanking disabled and the cursor hidden.
 - Logs go to journald (`journalctl --user-unit pi-face-greeter`), which replaces the custom rotation code.
 - **Done when:** the Pi boots straight into the face, and enrollment from your phone works.
+- **Done ✅ (reboot into the kiosk and phone enrollment are on the physical checklist):** `scripts/install.sh` is idempotent (re-run after `git pull` to update): apt packages, uv, venv, `.env` and `config/config.yaml` from the examples, models, persistent journald, the `pi-face-greeter` user service (lingering, `KillMode=mixed`), the labwc kiosk entry (`deploy/kiosk.sh` waits for the page), and screen blanking off. Ollama is removed only with `--remove-ollama`. Installed on the Pi; the service is active and serving.
 
 ### Step 13 — Weather and calendar tools
 - **Weather:** Open-Meteo (free, no API key); location (lat/lon) in `.env`. Tool `get_weather(when)`.
