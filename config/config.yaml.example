@@ -17,6 +17,8 @@ vision:
   vote_window: 8           # frames considered per identity decision
   vote_required: 5         # frames that must agree before greeting
   track_lost_seconds: 1.5  # a face missing this long counts as gone
+  process_fps: 5.0         # frames analyzed per second; more = faster greeting, more heat
+  threads: 1               # CPU threads for face detection
 
 audio_out:
   device: null             # PipeWire output node name or id; null = default output

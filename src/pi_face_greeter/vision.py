@@ -76,6 +76,7 @@ class OpenCVFaceModel:
         self._config = config
         # OpenCV 5 logs a harmless "Targets are not supported by the new graph engine" warning.
         cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
+        cv2.setNumThreads(config.threads)
         self._detector = cv2.FaceDetectorYN.create(
             str(require_model(YUNET, models_path)),
             "",

@@ -107,22 +107,32 @@ function mouthShape(open, smile) {
   return `M ${left} ${y} Q ${cx} ${lower} ${right} ${y} Q ${cx} ${upper} ${left} ${y} Z`;
 }
 
+const rendered = new Map();
+
+function setAttr(element, name, value) {
+  const previous = rendered.get(element) ?? {};
+  if (previous[name] === value) return;
+  element.setAttribute(name, value);
+  rendered.set(element, { ...previous, [name]: value });
+}
+
 function frame(now) {
   face.mouth += (face.mouthTarget - face.mouth) * 0.45;
   face.look.x += (face.lookTarget.x - face.look.x) * 0.12;
   face.look.y += (face.lookTarget.y - face.look.y) * 0.12;
-  const lookUp = face.state === "thinking" ? -0.8 : 0;
+  const lookY = face.state === "thinking" ? -0.8 : face.look.y;
 
   pupils.forEach((pupil, i) => {
-    const x = EYES[i].cx + face.look.x * LOOK_RANGE.x;
-    const y = EYES[i].cy + (face.state === "thinking" ? lookUp : face.look.y) * LOOK_RANGE.y;
-    pupil.setAttribute("transform", `translate(${x} ${y})`);
+    const x = Math.round(EYES[i].cx + face.look.x * LOOK_RANGE.x);
+    const y = Math.round(EYES[i].cy + lookY * LOOK_RANGE.y);
+    setAttr(pupil, "transform", `translate(${x} ${y})`);
   });
 
-  const lidHeight = 180 * blink(now);
-  lids.forEach((lid) => lid.setAttribute("height", lidHeight));
+  const lidHeight = Math.round(180 * blink(now));
+  lids.forEach((lid) => setAttr(lid, "height", lidHeight));
 
-  mouthPath.setAttribute("d", mouthShape(face.mouth, SMILE[face.state] ?? SMILE.idle));
+  const open = Math.round(face.mouth * 50) / 50;
+  setAttr(mouthPath, "d", mouthShape(open, SMILE[face.state] ?? SMILE.idle));
   requestAnimationFrame(frame);
 }
 

@@ -35,6 +35,8 @@ class VisionConfig(Section):
     vote_window: int = Field(8, ge=1)
     vote_required: int = Field(5, ge=1)
     track_lost_seconds: float = Field(1.5, gt=0)
+    process_fps: float = Field(5.0, gt=0)
+    threads: int = Field(1, ge=1)
 
     @model_validator(mode="after")
     def _vote_required_fits_window(self) -> Self:

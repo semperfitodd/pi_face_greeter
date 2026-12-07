@@ -304,7 +304,13 @@ class VisionLoop:
 
     def run(self) -> None:
         seq = -1
+        interval = 1 / self.config.vision.process_fps
+        next_at = 0.0
         while not self._stop.is_set():
+            delay = next_at - time.monotonic()
+            if delay > 0 and self._stop.wait(delay):
+                return
+            next_at = time.monotonic() + interval
             if self._reload.is_set():
                 self._reload.clear()
                 self.pipeline.reset_matcher(build_matcher(self.store, self.config.vision))
