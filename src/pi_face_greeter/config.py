@@ -30,9 +30,11 @@ class CameraConfig(Section):
 class VisionConfig(Section):
     detect_score_threshold: float = Field(0.8, gt=0, lt=1)
     match_threshold: float = Field(0.36, gt=0, lt=1)
+    match_margin: float = Field(0.05, ge=0, lt=1)
     min_face_px: int = Field(60, ge=20)
     vote_window: int = Field(8, ge=1)
     vote_required: int = Field(5, ge=1)
+    track_lost_seconds: float = Field(1.5, gt=0)
 
     @model_validator(mode="after")
     def _vote_required_fits_window(self) -> Self:

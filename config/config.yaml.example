@@ -12,9 +12,11 @@ camera:
 vision:
   detect_score_threshold: 0.8
   match_threshold: 0.36    # SFace cosine similarity; higher = stricter
+  match_margin: 0.05       # best person must beat the runner-up by this much
   min_face_px: 60
   vote_window: 8           # frames considered per identity decision
   vote_required: 5         # frames that must agree before greeting
+  track_lost_seconds: 1.5  # a face missing this long counts as gone
 
 audio_out:
   alsa_device: null        # null = first USB playback card, e.g. "plughw:3,0"
