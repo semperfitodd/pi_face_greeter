@@ -4,10 +4,11 @@ import asyncio
 import hmac
 import logging
 import secrets
+import signal
 import threading
 import time
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -34,6 +35,7 @@ SESSION_SECONDS = 12 * 3600
 MAX_LOGIN_FAILURES = 5
 LOCKOUT_SECONDS = 60.0
 PREVIEW_FPS = 6
+SHUTDOWN_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 
 
 class Sessions:
@@ -309,8 +311,21 @@ def create_app(services: Services) -> FastAPI:
     return app
 
 
+class Server(uvicorn.Server):
+    """Stops on SIGINT/SIGTERM without re-raising them afterwards, so callers can clean up."""
+
+    @contextmanager
+    def capture_signals(self) -> Iterator[None]:
+        loop = asyncio.get_running_loop()
+        for sig in SHUTDOWN_SIGNALS:
+            loop.add_signal_handler(sig, self.handle_exit, sig, None)
+        try:
+            yield
+        finally:
+            for sig in SHUTDOWN_SIGNALS:
+                loop.remove_signal_handler(sig)
+
+
 async def serve(app: FastAPI, config: WebConfig) -> None:
-    server = uvicorn.Server(
-        uvicorn.Config(app, host=config.host, port=config.port, log_level="warning")
-    )
+    server = Server(uvicorn.Config(app, host=config.host, port=config.port, log_level="warning"))
     await server.serve()
