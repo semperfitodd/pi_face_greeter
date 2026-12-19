@@ -52,6 +52,21 @@ class Voice:
 
 
 VOICES = {
+    "en_US-amy-medium": Voice(
+        name="en_US-amy-medium",
+        model=ModelFile(
+            filename="en_US-amy-medium.onnx",
+            url=f"{PIPER_VOICES}/en/en_US/amy/medium/en_US-amy-medium.onnx",
+            sha256="cf9ccdec59f05adee47173f6fb4d89e8b0c5f30c178748d2572fe4efd1d2724c",
+            size=63_221_984,
+        ),
+        config=ModelFile(
+            filename="en_US-amy-medium.onnx.json",
+            url=f"{PIPER_VOICES}/en/en_US/amy/medium/en_US-amy-medium.onnx.json",
+            sha256="27490c2197e3e7b566b051fc0b1dae21200e72b44c209731419effdbbe0789e5",
+            size=6_289,
+        ),
+    ),
     "en_US-lessac-medium": Voice(
         name="en_US-lessac-medium",
         model=ModelFile(
