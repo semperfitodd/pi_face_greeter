@@ -154,3 +154,8 @@ async def test_bus_drops_oldest_when_full() -> None:
         await asyncio.sleep(0)
         assert queue.qsize() == 256
         assert (await queue.get())["level"] == 44
+
+
+def test_pages_and_scripts_are_revalidated(client: TestClient) -> None:
+    assert client.get("/").headers["cache-control"] == "no-cache"
+    assert client.get("/static/face.css").headers["cache-control"] == "no-cache"

@@ -12,7 +12,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
-from pi_face_greeter.audio_in import Microphone, MoonshineRecognizer, Recognizer, Utterance
+from pi_face_greeter.audio_in import (
+    Microphone,
+    MoonshineRecognizer,
+    Recognizer,
+    Samples,
+    Utterance,
+)
 from pi_face_greeter.audio_out import build_speaker
 from pi_face_greeter.brain import Brain, Context, build_brain, build_context
 from pi_face_greeter.camera import Camera, CameraError, open_camera
@@ -45,6 +51,8 @@ ECHO_TAIL_SECONDS = 0.25
 TRANSCRIPT_LINES = 6
 GOODBYE = "Bye for now!"
 GOODNIGHT = "Goodnight!"
+WAKE_PHRASE = re.compile(r"\b(he\w*|hay|hi|pay)\b|\bf\w", re.IGNORECASE)
+"""How speech recognition writes "Hey Freyja": "Hey, friends", "Pay for it", "Hefera"..."""
 SLEEP_REQUEST = re.compile(r"\bgo(ing)? (back )?to sleep\b", re.IGNORECASE)
 SHUTDOWN_SECONDS = 3.0
 
@@ -473,21 +481,27 @@ async def run_robot(config: Config) -> None:
         open_camera(config.camera) as camera,
         Microphone(config.audio_in.device) as microphone,
     ):
+        recognizer = MoonshineRecognizer(config.audio_in, models)
         orchestrator = Orchestrator(
             config=config,
             store=store,
             bus=bus,
             brain=build_brain(config),
             speaker=build_speaker(config.audio_out, models),
-            listener=MicListener(
-                MoonshineRecognizer(config.audio_in, models), microphone, config.audio_in, bus
-            ),
+            listener=MicListener(recognizer, microphone, config.audio_in, bus),
             microphone=microphone,
             busy=lambda: bool(enroller.status and enroller.status.running),
             weather=build_weather(config.weather),
             calendar=build_calendar(config),
         )
         if config.wake.model:
+
+            def heard_wake_phrase(audio: Samples) -> bool:
+                text = recognizer.transcribe(audio)
+                if WAKE_PHRASE.search(text):
+                    return True
+                logger.info("Wake word ignored: speech recognition heard %r", text)
+                return False
 
             def woke(score: float) -> None:
                 logger.info("Wake word heard (score %.2f)", score)
@@ -498,7 +512,8 @@ async def run_robot(config: Config) -> None:
             except ModelError as exc:
                 logger.warning("Wake word off: %s", exc)
             else:
-                orchestrator.wake = WakeWord(model, config.wake, woke)
+                confirm = heard_wake_phrase if config.wake.confirm else None
+                orchestrator.wake = WakeWord(model, config.wake, woke, confirm=confirm)
                 microphone.subscribe(orchestrator.wake.feed, while_muted=True)
         vision = VisionLoop(
             camera,

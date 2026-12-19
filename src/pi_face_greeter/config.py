@@ -69,6 +69,8 @@ class WakeConfig(Section):
     patience: int = Field(3, ge=1)
     """Scores in a row (80 ms each) that must reach the threshold; noises rarely last that long."""
     cooldown_seconds: float = Field(2.0, ge=0)
+    confirm: bool = True
+    """Double-check each hit with speech recognition, so room noise can't wake the robot."""
     while_speaking: bool = True
     """Also listen for the wake word while the robot talks, so it can be interrupted."""
 

@@ -27,6 +27,8 @@ MEL_WINDOW = 76
 MEL_BINS = 32
 MEL_PER_STEP = 8
 EMBEDDING_SIZE = 96
+CONFIRM_SAMPLES = 32_000
+"""The last 2 s of audio, long enough to hold the whole wake phrase."""
 WARMUP_STEPS = 5
 """Scores right after a reset are unreliable while the buffers refill."""
 
@@ -105,6 +107,7 @@ class WakeWord:
         config: WakeConfig,
         on_wake: Callable[[float], None],
         monotonic: Callable[[], float] = time.monotonic,
+        confirm: Callable[[npt.NDArray[np.float32]], bool] | None = None,
     ) -> None:
         self._model = model
         self._config = config
@@ -114,6 +117,8 @@ class WakeWord:
         self._lock = threading.Lock()
         self._quiet_until = 0.0
         self._streak = 0
+        self._confirm = confirm
+        self._recent = np.zeros(0, dtype=np.float32)
 
     def enable(self) -> None:
         if self._enabled.is_set():
@@ -121,6 +126,7 @@ class WakeWord:
         with self._lock:
             self._model.reset()
             self._streak = 0
+            self._recent = np.zeros(0, dtype=np.float32)
         self._enabled.set()
 
     def disable(self) -> None:
@@ -132,12 +138,18 @@ class WakeWord:
         pcm = (np.clip(chunk, -1, 1) * 32767).astype(np.int16)
         best = 0.0
         with self._lock:
+            self._recent = np.concatenate([self._recent, chunk])[-CONFIRM_SAMPLES:]
             for score in self._model.scores(pcm):
                 self._streak = self._streak + 1 if score >= self._config.threshold else 0
                 if self._streak >= self._config.patience:
                     best = max(best, score)
         now = self._monotonic()
-        if best and now >= self._quiet_until:
-            self._quiet_until = now + self._config.cooldown_seconds
-            self.disable()
-            self._on_wake(best)
+        if not best or now < self._quiet_until:
+            return
+        if self._confirm and not self._confirm(self._recent):
+            with self._lock:
+                self._streak = 0
+            return
+        self._quiet_until = now + self._config.cooldown_seconds
+        self.disable()
+        self._on_wake(best)

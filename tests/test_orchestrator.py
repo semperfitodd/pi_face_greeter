@@ -18,6 +18,7 @@ from pi_face_greeter.events import EventBus
 from pi_face_greeter.orchestrator import (
     GOODBYE,
     GOODNIGHT,
+    WAKE_PHRASE,
     Orchestrator,
     Stop,
     TalkRequest,
@@ -439,3 +440,20 @@ def test_tap_while_listening_does_not_queue_another_chat(config: Config, store: 
     assert orchestrator.events.empty()
     orchestrator.request_talk()
     assert isinstance(orchestrator.events.get_nowait(), TalkRequest)
+
+
+@pytest.mark.parametrize(
+    ("heard", "wakes"),
+    [
+        ("Hey, Freya.", True),
+        ("Pay for it.", True),
+        ("Hefera", True),
+        ("Hey friends!", True),
+        ("", False),
+        ("you", False),
+        ("Okay.", False),
+        ("Thank you.", False),
+    ],
+)
+def test_wake_phrase_check(heard: str, wakes: bool) -> None:
+    assert bool(WAKE_PHRASE.search(heard)) is wakes

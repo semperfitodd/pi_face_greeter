@@ -203,6 +203,16 @@ class MoonshineRecognizer:
         path, arch = moonshine_model(config, models_path, download=False)
         options = {} if config.vad_threshold is None else {"vad_threshold": config.vad_threshold}
         self._transcriber = Transcriber(path, arch, STT_UPDATE_INTERVAL, options)
+        self._lock = threading.Lock()
+
+    def transcribe(self, samples: Samples) -> str:
+        """All of a short clip at once, without keyterms biasing what it hears."""
+        with self._lock:
+            self._transcriber.set_keyterms(None)
+            transcript = self._transcriber.transcribe_without_streaming(
+                samples.tolist(), SAMPLE_RATE
+            )
+        return " ".join(line.text.strip() for line in transcript.lines).strip()
 
     def listen(
         self,
@@ -213,7 +223,8 @@ class MoonshineRecognizer:
     ) -> Utterance | None:
         from moonshine_voice.transcriber import LineCompleted, LineStarted, LineTextChanged
 
-        self._transcriber.set_keyterms(list(keyterms) or None)
+        with self._lock:
+            self._transcriber.set_keyterms(list(keyterms) or None)
         stream = self._transcriber.create_stream(STT_UPDATE_INTERVAL)
         started = threading.Event()
         completed: list[Utterance] = []

@@ -144,3 +144,22 @@ def test_real_model_hears_hey_jarvis_and_ignores_other_speech() -> None:
     assert len(in_steps) == len(hey_jarvis) // STEP_SAMPLES
     assert np.allclose(in_steps, scores(hey_jarvis, 777), atol=1e-4)
     assert max(scores(speech("Hello there, how are you today?"), 1600)) < 0.1
+
+
+def test_a_hit_speech_recognition_rejects_does_not_wake() -> None:
+    model = ScriptedModel([0.9, 0.9])
+    hits: list[float] = []
+    heard: list[int] = []
+
+    def confirm(audio: np.ndarray) -> bool:
+        heard.append(len(audio))
+        return len(heard) > 1
+
+    config = WakeConfig(patience=1)
+    wake = WakeWord(model, config, hits.append, confirm=confirm)  # type: ignore[arg-type]
+    wake.enable()
+    wake.feed(chunk())
+    assert hits == []
+    wake.feed(chunk())
+    assert hits == [0.9]
+    assert heard == [1600, 3200], "the check hears the recent audio, not just the last chunk"
