@@ -8,6 +8,11 @@ until curl -fsS -o /dev/null "$url"; do
   sleep 2
 done
 
+# The page hides the pointer, but only once the pointer moves over it.
+if command -v wlrctl >/dev/null; then
+  (sleep 8 && wlrctl pointer move 10000 10000) &
+fi
+
 exec chromium \
   --kiosk \
   --noerrdialogs \

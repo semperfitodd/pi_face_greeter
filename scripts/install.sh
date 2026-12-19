@@ -26,7 +26,7 @@ cd "$repo"
 
 echo "==> apt packages"
 sudo apt-get update -qq
-sudo apt-get install -y -qq python3-picamera2 pipewire-bin chromium curl
+sudo apt-get install -y -qq python3-picamera2 pipewire-bin chromium curl wlrctl
 
 echo "==> uv"
 if ! command -v uv >/dev/null && [[ ! -x "$HOME/.local/bin/uv" ]]; then
