@@ -50,6 +50,24 @@ body[data-state="thinking"] #thinking circle { animation: dot 1.2s infinite ease
 body[data-state="thinking"] #thinking circle:nth-child(2) { animation-delay: 0.2s; }
 body[data-state="thinking"] #thinking circle:nth-child(3) { animation-delay: 0.4s; }
 
+.closed-eye { display: none; fill: none; stroke: var(--eye); stroke-width: 10; stroke-linecap: round; }
+body[data-state="sleeping"] .closed-eye { display: inline; }
+body[data-state="sleeping"] .eye { visibility: hidden; }
+
+#zzz text { fill: #8fa0c4; font-weight: 700; opacity: 0; }
+#zzz text:nth-child(1) { font-size: 48px; }
+#zzz text:nth-child(2) { font-size: 38px; }
+#zzz text:nth-child(3) { font-size: 28px; }
+body[data-state="sleeping"] #zzz text { animation: zzz 3.6s infinite ease-in-out; }
+body[data-state="sleeping"] #zzz text:nth-child(2) { animation-delay: 0.6s; }
+body[data-state="sleeping"] #zzz text:nth-child(3) { animation-delay: 1.2s; }
+
+@keyframes zzz {
+  0% { opacity: 0; transform: translateY(12px); }
+  35% { opacity: 0.9; }
+  100% { opacity: 0; transform: translateY(-24px); }
+}
+
 @keyframes dot {
   0%, 100% { opacity: 0.15; transform: translateY(0); }
   50% { opacity: 1; transform: translateY(-8px); }

@@ -47,7 +47,7 @@ def chunk() -> np.ndarray:
 def test_wake_word_only_listens_while_enabled() -> None:
     model = ScriptedModel([0.9])
     hits: list[float] = []
-    wake = WakeWord(model, WakeConfig(), hits.append)  # type: ignore[arg-type]
+    wake = WakeWord(model, WakeConfig(patience=1), hits.append)  # type: ignore[arg-type]
     wake.feed(chunk())
     assert model.calls == 0
     wake.enable()
@@ -70,7 +70,9 @@ def test_wake_word_threshold_and_cooldown() -> None:
     clock = Clock()
     model = ScriptedModel([0.3, 0.8, 0.8, 0.8])
     hits: list[float] = []
-    wake = WakeWord(model, WakeConfig(threshold=0.5, cooldown_seconds=2), hits.append, clock)  # type: ignore[arg-type]
+    wake = WakeWord(
+        model, WakeConfig(threshold=0.5, patience=1, cooldown_seconds=2), hits.append, clock
+    )  # type: ignore[arg-type]
     wake.enable()
     wake.feed(chunk())
     wake.feed(chunk())
@@ -82,6 +84,18 @@ def test_wake_word_threshold_and_cooldown() -> None:
     clock.t = 3.0
     wake.feed(chunk())
     assert hits == [0.8, 0.8]
+
+
+def test_a_short_blip_does_not_wake_but_a_held_score_does() -> None:
+    model = ScriptedModel([0.99, 0.1, 0.9, 0.9, 0.2, 0.8, 0.9, 0.95])
+    hits: list[float] = []
+    wake = WakeWord(model, WakeConfig(threshold=0.7, patience=3), hits.append)  # type: ignore[arg-type]
+    wake.enable()
+    for _ in range(7):
+        wake.feed(chunk())
+    assert hits == []
+    wake.feed(chunk())
+    assert hits == [0.95]
 
 
 def test_required_models_include_wake_files() -> None:

@@ -15,7 +15,7 @@ const said = document.getElementById("said");
 const statusLine = document.getElementById("status");
 
 const face = {
-  state: "idle",
+  state: "sleeping",
   mouth: 0,
   mouthTarget: 0,
   look: { x: 0, y: 0 },
@@ -92,7 +92,7 @@ function connect() {
 }
 
 function blink(now) {
-  if (face.state === "sleeping") return 0.85;
+  if (face.state === "sleeping") return 1;
   if (face.blinkStart === null && now >= face.nextBlink) face.blinkStart = now;
   if (face.blinkStart === null) return 0;
   const t = (now - face.blinkStart) / 160;

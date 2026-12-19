@@ -15,7 +15,14 @@ from pi_face_greeter.audio_in import Utterance
 from pi_face_greeter.brain import OFFLINE_LINE, Brain
 from pi_face_greeter.config import CameraConfig, Config, load_config
 from pi_face_greeter.events import EventBus
-from pi_face_greeter.orchestrator import GOODBYE, Orchestrator, Stop, TalkRequest, VisionLoop
+from pi_face_greeter.orchestrator import (
+    GOODBYE,
+    GOODNIGHT,
+    Orchestrator,
+    Stop,
+    TalkRequest,
+    VisionLoop,
+)
 from pi_face_greeter.store import Store
 from pi_face_greeter.vision import (
     EMBEDDING_MODEL_ID,
@@ -349,6 +356,36 @@ def test_reply_latency_is_logged_once(
     with caplog.at_level(logging.INFO, logger="pi_face_greeter.orchestrator"):
         orchestrator.speak(["One.", "Two."], heard_at=orchestrator.monotonic())
     assert sum("after the user stopped talking" in r.message for r in caplog.records) == 1
+
+
+def test_go_to_sleep_holds_greetings_until_woken(config: Config, store: Store) -> None:
+    ava = store.add_person("Ava")
+    orchestrator, speaker, _, bus = build(
+        config, store, [response(text("Hi Ava!"))], ["Go to sleep, Freya."]
+    )
+    states: list[str] = []
+    bus.publish = lambda type, **data: states.append(data["state"]) if type == "state" else None
+    orchestrator.handle(TalkRequest())
+    assert speaker.said == [GOODNIGHT]
+    assert states[-1] == "sleeping"
+    see(orchestrator, ava.id)
+    orchestrator.handle(Arrived(0, ava.id, 1.0))
+    assert speaker.said == [GOODNIGHT], "asleep on request: no greeting"
+    orchestrator.handle(TalkRequest())
+    orchestrator.handle(Arrived(0, ava.id, 1.0))
+    assert speaker.said == [GOODNIGHT, "Hi Ava!"], "the wake word or a tap wakes her"
+
+
+def test_a_quiet_chat_ends_asleep_but_still_greets(config: Config, store: Store) -> None:
+    ava = store.add_person("Ava")
+    orchestrator, speaker, _, bus = build(config, store, [response(text("Hi Ava!"))], [])
+    states: list[str] = []
+    bus.publish = lambda type, **data: states.append(data["state"]) if type == "state" else None
+    orchestrator.handle(TalkRequest())
+    assert states[-1] == "sleeping"
+    see(orchestrator, ava.id)
+    orchestrator.handle(Arrived(0, ava.id, 1.0))
+    assert speaker.said == ["Hi Ava!"]
 
 
 class InterruptingSpeaker(FakeSpeaker):

@@ -113,12 +113,14 @@ class WakeWord:
         self._enabled = threading.Event()
         self._lock = threading.Lock()
         self._quiet_until = 0.0
+        self._streak = 0
 
     def enable(self) -> None:
         if self._enabled.is_set():
             return
         with self._lock:
             self._model.reset()
+            self._streak = 0
         self._enabled.set()
 
     def disable(self) -> None:
@@ -128,10 +130,14 @@ class WakeWord:
         if not self._enabled.is_set():
             return
         pcm = (np.clip(chunk, -1, 1) * 32767).astype(np.int16)
+        best = 0.0
         with self._lock:
-            best = max(self._model.scores(pcm), default=0.0)
+            for score in self._model.scores(pcm):
+                self._streak = self._streak + 1 if score >= self._config.threshold else 0
+                if self._streak >= self._config.patience:
+                    best = max(best, score)
         now = self._monotonic()
-        if best >= self._config.threshold and now >= self._quiet_until:
+        if best and now >= self._quiet_until:
             self._quiet_until = now + self._config.cooldown_seconds
             self.disable()
             self._on_wake(best)

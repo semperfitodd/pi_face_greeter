@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import queue
+import re
 import threading
 import time
 from collections import deque
@@ -43,6 +44,8 @@ HAPPY_SECONDS = 3.0
 ECHO_TAIL_SECONDS = 0.25
 TRANSCRIPT_LINES = 6
 GOODBYE = "Bye for now!"
+GOODNIGHT = "Goodnight!"
+SLEEP_REQUEST = re.compile(r"\bgo(ing)? (back )?to sleep\b", re.IGNORECASE)
 SHUTDOWN_SECONDS = 3.0
 
 
@@ -136,6 +139,7 @@ class Orchestrator:
         self._conversing = threading.Event()
         self._speaking = threading.Event()
         self._interrupted = threading.Event()
+        self._told_to_sleep = threading.Event()
         self.refresh_people()
 
     def refresh_people(self) -> None:
@@ -205,8 +209,11 @@ class Orchestrator:
             track = self._largest if self._largest in self._decided else None
             return track, self._visible.get(track) if track is not None else None
 
+    def rest(self) -> None:
+        self.set_state("sleeping")
+
     def run(self) -> None:
-        self.set_state("idle")
+        self.rest()
         while True:
             if self.wake and self.events.empty():
                 self.wake.enable()
@@ -219,10 +226,11 @@ class Orchestrator:
                 self.handle(event)
             except Exception:
                 logger.exception("Error while handling %s", event)
-                self.set_state("idle")
+                self.rest()
 
     def handle(self, event: WorkerEvent) -> None:
         if isinstance(event, TalkRequest):
+            self._told_to_sleep.clear()
             track, person_id = self._focus()
             person = self.store.get_person(person_id) if person_id else None
             stranger = self._strangers.get(track) if track is not None else None
@@ -234,7 +242,7 @@ class Orchestrator:
     def arrive(self, event: Arrived) -> None:
         with self._lock:
             still_here = event.track_id in self._visible
-        if not still_here or self.busy():
+        if not still_here or self.busy() or self._told_to_sleep.is_set():
             return
         if event.person_id is None:
             self.converse(None, event, greeting=self.brain.greeting(Context(self.clock(), None)))
@@ -251,7 +259,7 @@ class Orchestrator:
             self.store.record_visit(person.id, greeted=False, at=now)
             self.set_state("happy", person.name)
             time.sleep(HAPPY_SECONDS)
-            self.set_state("idle")
+            self.rest()
             return
         notes = greeting_notes(
             self.config, person, last.seen_at if last else None, now, self.calendar
@@ -297,7 +305,7 @@ class Orchestrator:
             self._converse(person, stranger, greeting, called)
         finally:
             self._conversing.clear()
-            self.set_state("idle")
+            self.rest()
 
     def _converse(
         self, person: Person | None, stranger: Arrived | None, greeting: str | None, called: bool
@@ -325,6 +333,11 @@ class Orchestrator:
             silences = 0
             spoke = True
             self.add_line("user", utterance.text)
+            if SLEEP_REQUEST.search(utterance.text):
+                self.speak([GOODNIGHT], interruptible=False)
+                self._told_to_sleep.set()
+                logger.info("Told to sleep; greetings are off until the wake word or a tap")
+                return
             self.set_state("thinking")
             reply = conversation.reply(utterance.text)
             try:

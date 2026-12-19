@@ -6,7 +6,7 @@
   <title>Pi Face Greeter</title>
   <link rel="stylesheet" href="/static/face.css">
 </head>
-<body data-state="idle">
+<body data-state="sleeping">
   <svg id="face" viewBox="0 0 800 480" preserveAspectRatio="xMidYMid meet" aria-label="Robot face">
     <defs>
       <clipPath id="clip-left"><ellipse cx="270" cy="200" rx="78" ry="88"/></clipPath>
@@ -27,8 +27,11 @@
       <g class="pupil"><circle r="36"/><circle class="shine" cx="-12" cy="-14" r="10"/></g>
       <rect class="lid" x="440" y="100" width="180" height="0"/>
     </g>
+    <path class="closed-eye" d="M 200 205 Q 270 250 340 205"/>
+    <path class="closed-eye" d="M 460 205 Q 530 250 600 205"/>
     <path id="mouth" d=""/>
     <g id="thinking"><circle cx="370" cy="420" r="7"/><circle cx="400" cy="420" r="7"/><circle cx="430" cy="420" r="7"/></g>
+    <g id="zzz"><text x="610" y="120">Z</text><text x="648" y="82">z</text><text x="678" y="52">z</text></g>
   </svg>
   <div id="caption"><p id="heard"></p><p id="said"></p></div>
   <div id="status"></div>
