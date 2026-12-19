@@ -1,8 +1,10 @@
 """FastAPI app: the robot face page, the PIN-protected admin pages, and their JSON API."""
 
 import asyncio
+import hashlib
 import hmac
 import logging
+import re
 import secrets
 import signal
 import threading
@@ -15,7 +17,7 @@ from typing import Annotated, Any, Literal
 
 import uvicorn
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, Response, WebSocket
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
@@ -147,6 +149,22 @@ async def mjpeg(camera: Camera) -> AsyncIterator[bytes]:
         await asyncio.sleep(1 / PREVIEW_FPS)
 
 
+STATIC_LINK = re.compile(r'"/static/([\w.-]+\.(?:css|js))"')
+
+
+def page(name: str) -> str:
+    """The page with each stylesheet and script link tagged by its content.
+
+    A browser that cached an old copy then has to fetch the new one after an update.
+    """
+
+    def tagged(match: re.Match[str]) -> str:
+        digest = hashlib.sha256((STATIC_DIR / match[1]).read_bytes()).hexdigest()[:12]
+        return f'"/static/{match[1]}?v={digest}"'
+
+    return STATIC_LINK.sub(tagged, (STATIC_DIR / name).read_text())
+
+
 def create_app(services: Services) -> FastAPI:
     pin = services.config.secrets.admin_pin
     sessions = Sessions(pin.get_secret_value() if pin else None)
@@ -182,12 +200,12 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(404, str(exc)) from exc
 
     @app.get("/", include_in_schema=False)
-    def face_page() -> FileResponse:
-        return FileResponse(STATIC_DIR / "face.html")
+    def face_page() -> HTMLResponse:
+        return HTMLResponse(page("face.html"))
 
     @app.get("/admin", include_in_schema=False)
-    def admin_page() -> FileResponse:
-        return FileResponse(STATIC_DIR / "admin.html")
+    def admin_page() -> HTMLResponse:
+        return HTMLResponse(page("admin.html"))
 
     @app.websocket("/ws")
     async def events(socket: WebSocket) -> None:

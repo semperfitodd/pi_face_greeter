@@ -1,4 +1,5 @@
 import asyncio
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -159,3 +160,10 @@ async def test_bus_drops_oldest_when_full() -> None:
 def test_pages_and_scripts_are_revalidated(client: TestClient) -> None:
     assert client.get("/").headers["cache-control"] == "no-cache"
     assert client.get("/static/face.css").headers["cache-control"] == "no-cache"
+
+
+def test_page_links_change_when_the_files_do(client: TestClient) -> None:
+    html = client.get("/").text
+    assert re.search(r'href="/static/face\.css\?v=[0-9a-f]{12}"', html)
+    assert re.search(r'src="/static/face\.js\?v=[0-9a-f]{12}"', html)
+    assert re.search(r'/static/admin\.css\?v=[0-9a-f]{12}"', client.get("/admin").text)
