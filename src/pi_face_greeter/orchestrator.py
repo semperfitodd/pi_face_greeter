@@ -227,7 +227,7 @@ class Orchestrator:
             person = self.store.get_person(person_id) if person_id else None
             stranger = self._strangers.get(track) if track is not None else None
             self.speaker.chime()
-            self.converse(person, stranger, greeting=None)
+            self.converse(person, stranger, greeting=None, called=True)
         elif isinstance(event, Arrived):
             self.arrive(event)
 
@@ -282,17 +282,25 @@ class Orchestrator:
         return person.id
 
     def converse(
-        self, person: Person | None, stranger: Arrived | None, greeting: str | None
+        self,
+        person: Person | None,
+        stranger: Arrived | None,
+        greeting: str | None,
+        called: bool = False,
     ) -> None:
+        """Talks until the person goes quiet or leaves.
+
+        A conversation they `called` (wake word or tap) doesn't need their face in view.
+        """
         self._conversing.set()
         try:
-            self._converse(person, stranger, greeting)
+            self._converse(person, stranger, greeting, called)
         finally:
             self._conversing.clear()
             self.set_state("idle")
 
     def _converse(
-        self, person: Person | None, stranger: Arrived | None, greeting: str | None
+        self, person: Person | None, stranger: Arrived | None, greeting: str | None, called: bool
     ) -> None:
         self.transcript.clear()
         context = build_context(self.store, person, self.clock(), greeting)
@@ -305,7 +313,8 @@ class Orchestrator:
         if greeting:
             self.speak([greeting])
         silences = 0
-        while not conversation.ended and self.someone_present():
+        spoke = False
+        while not conversation.ended and (called or self.someone_present()):
             self.set_state("listening")
             utterance = self.listener.listen(keyterms)
             if utterance is None:
@@ -314,6 +323,7 @@ class Orchestrator:
                     break
                 continue
             silences = 0
+            spoke = True
             self.add_line("user", utterance.text)
             self.set_state("thinking")
             reply = conversation.reply(utterance.text)
@@ -321,7 +331,7 @@ class Orchestrator:
                 self.speak(reply, heard_at=self.monotonic())
             finally:
                 reply.close()
-        if not self.someone_present() and not conversation.ended:
+        if spoke and not called and not self.someone_present() and not conversation.ended:
             self.speak([GOODBYE], interruptible=False)
 
     def add_line(self, who: str, text: str) -> None:

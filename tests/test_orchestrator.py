@@ -202,7 +202,23 @@ def test_stranger_name_collision_gets_a_suffix(config: Config, store: Store) -> 
     assert store.get_person(person_id).name == "Mia 2"
 
 
-def test_walking_away_ends_with_goodbye(config: Config, store: Store) -> None:
+def test_walking_away_mid_chat_ends_with_goodbye(config: Config, store: Store) -> None:
+    ava = store.add_person("Ava")
+    clock = Clock()
+    orchestrator, speaker, listener, _ = build(
+        config,
+        store,
+        [response(text("Hi Ava!")), response(text("Cool."))],
+        ["guess what", None],
+        clock,
+    )
+    listener.on_listen = lambda: setattr(clock, "t", clock.t + 5)
+    see(orchestrator, ava.id)
+    orchestrator.handle(Arrived(0, ava.id, 1.0))
+    assert speaker.said == ["Hi Ava!", "Cool.", GOODBYE]
+
+
+def test_walking_past_without_talking_gets_no_goodbye(config: Config, store: Store) -> None:
     ava = store.add_person("Ava")
     clock = Clock()
     orchestrator, speaker, listener, _ = build(
@@ -211,7 +227,18 @@ def test_walking_away_ends_with_goodbye(config: Config, store: Store) -> None:
     listener.on_listen = lambda: setattr(clock, "t", clock.t + 60)
     see(orchestrator, ava.id)
     orchestrator.handle(Arrived(0, ava.id, 1.0))
-    assert speaker.said == ["Hi Ava!", GOODBYE]
+    assert speaker.said == ["Hi Ava!"]
+
+
+def test_wake_word_chat_needs_no_face_and_goes_quiet_on_silence(
+    config: Config, store: Store
+) -> None:
+    orchestrator, speaker, listener, _ = build(
+        config, store, [response(text("Sure thing."))], ["what time is it", None, None]
+    )
+    orchestrator.handle(TalkRequest())
+    assert speaker.said == ["Sure thing."]
+    assert listener.script == []
 
 
 def test_tap_to_talk_chimes_and_listens(config: Config, store: Store) -> None:

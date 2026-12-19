@@ -1,6 +1,7 @@
 """Text to speech with Piper and playback that reports a loudness level for the mouth."""
 
 import logging
+import re
 import shutil
 import subprocess
 import tempfile
@@ -141,6 +142,17 @@ def default_player(config: AudioOutConfig) -> Player:
     raise AudioOutError("no audio player found (need pw-cat or afplay)")
 
 
+def respeller(pronunciations: dict[str, str]) -> Callable[[str], str]:
+    """Replaces whole words, ignoring case, with spellings the voice says correctly."""
+    if not pronunciations:
+        return lambda text: text
+    spellings = {word.casefold(): spelling for word, spelling in pronunciations.items()}
+    pattern = re.compile(
+        r"\b(" + "|".join(re.escape(word) for word in pronunciations) + r")\b", re.IGNORECASE
+    )
+    return lambda text: pattern.sub(lambda m: spellings[m.group(0).casefold()], text)
+
+
 class Synthesizer:
     def __init__(self, config: AudioOutConfig, models_path: Path) -> None:
         from piper_tts import PiperVoice, SynthesisConfig
@@ -151,11 +163,12 @@ class Synthesizer:
             require_model(selected.config, models_path),
         )
         self._settings = SynthesisConfig(length_scale=config.length_scale)
+        self._respell = respeller(config.pronunciations)
         self.sample_rate: int = self._voice.config.sample_rate
 
     def synthesize(self, text: str) -> Iterator[Pcm]:
         """One PCM array per sentence, so playback can start before the rest is ready."""
-        for chunk in self._voice.synthesize(text, self._settings):
+        for chunk in self._voice.synthesize(self._respell(text), self._settings):
             yield np.frombuffer(chunk.audio_int16_bytes, dtype=np.int16)
 
 

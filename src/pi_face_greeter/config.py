@@ -50,6 +50,8 @@ class AudioOutConfig(Section):
     voice: str = "en_US-lessac-medium"
     """en_US-lessac-high sounds a little better but takes about 3 s per sentence on the Pi."""
     length_scale: float = Field(1.0, ge=0.5, le=2.0)
+    pronunciations: dict[str, str] = Field(default_factory=lambda: {"Freyja": "Frayya"})
+    """Whole words respelled for the voice only; the screen still shows the real spelling."""
 
 
 class AudioInConfig(Section):

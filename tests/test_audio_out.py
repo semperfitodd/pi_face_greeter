@@ -211,3 +211,10 @@ def test_real_piper_synthesizes_sentences() -> None:
     assert synth.sample_rate == 22050
     assert len(parts) == 2
     assert all(p.dtype == np.int16 and len(p) > 0.3 * synth.sample_rate for p in parts)
+
+
+def test_respeller_fixes_whole_words_only() -> None:
+    respell = audio_out.respeller({"Freyja": "Frayya"})
+    assert respell("Hi, I'm Freyja! freyja's here.") == "Hi, I'm Frayya! Frayya's here."
+    assert respell("Freyjas") == "Freyjas"
+    assert audio_out.respeller({})("Freyja") == "Freyja"
