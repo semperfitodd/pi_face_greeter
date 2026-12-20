@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, m
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CONFIG_RELATIVE_PATH = Path("config") / "config.yaml"
+SETTINGS_FILENAME = "settings.yaml"
 ENV_FILENAME = ".env"
 RESERVED_KEYS = frozenset({"root", "secrets"})
 
@@ -167,11 +168,11 @@ def _format_validation_error(source: str, error: ValidationError) -> str:
     return "\n".join(lines)
 
 
-def _read_yaml(path: Path) -> dict[str, Any]:
+def read_yaml(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        raw = yaml.safe_load(path.read_text())
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise ConfigError(f"{path}: invalid YAML: {exc}") from exc
     if raw is None:
@@ -184,10 +185,27 @@ def _read_yaml(path: Path) -> dict[str, Any]:
     return raw
 
 
+def settings_path(root: Path, raw: dict[str, Any]) -> Path:
+    """Where the admin page saves its changes; they override config.yaml."""
+    data_dir = Path(raw.get("data_dir", "data"))
+    return (data_dir if data_dir.is_absolute() else root / data_dir) / SETTINGS_FILENAME
+
+
+def merge(base: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(base)
+    for key, value in overrides.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
 def load_config(root: Path | None = None) -> Config:
     root = (root or project_root()).resolve()
     config_path = root / CONFIG_RELATIVE_PATH
-    raw = _read_yaml(config_path)
+    raw = read_yaml(config_path)
+    raw = merge(raw, read_yaml(settings_path(root, raw)))
     try:
         secrets = Secrets(_env_file=root / ENV_FILENAME)
     except ValidationError as exc:

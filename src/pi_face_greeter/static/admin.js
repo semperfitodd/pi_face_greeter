@@ -4,11 +4,30 @@ const $ = (id) => document.getElementById(id);
 const ENROLL_POLL_MS = 400;
 const STATUS_POLL_MS = 3000;
 const LOGS_POLL_MS = 5000;
-const PAGES = ["status", "live", "people", "visits", "logs", "settings"];
+const RESTART_WAIT_MS = 2000;
+const TOAST_MS = 3500;
+const PAGES = {
+  status: ["Dashboard", "Health of the robot and the Pi she runs on"],
+  live: ["Live", "What she sees and hears right now"],
+  people: ["People", "Who she knows, and what she remembers about them"],
+  visits: ["Visits", "Who stopped by and when"],
+  logs: ["Logs", "The robot's activity log"],
+  settings: ["Settings", "How she looks, sounds, and behaves"],
+};
+const STATE_TEXT = {
+  sleeping: "Asleep · say Hey Freyja",
+  listening: "Listening",
+  thinking: "Thinking",
+  speaking: "Talking",
+  happy: "Saying hi",
+  offline: "Can't reach the robot",
+};
 
 let polling = null;
 let socket = null;
 let faces = null;
+let settings = null;
+const edits = {};
 
 async function api(path, options = {}) {
   const init = { ...options, headers: { "Content-Type": "application/json" } };
@@ -23,7 +42,16 @@ async function api(path, options = {}) {
     const detail = typeof problem.detail === "string" ? problem.detail : response.statusText;
     throw new Error(detail);
   }
-  return response.status === 204 ? null : response.json();
+  return response.status === 204 || response.status === 202 ? null : response.json();
+}
+
+function toast(message, kind = "ok") {
+  const item = document.createElement("div");
+  item.className = `toast ${kind}`;
+  item.innerHTML = `<svg class="icon"><use href="#i-${kind === "error" ? "alert" : "check"}"/></svg>`;
+  item.append(message);
+  $("toasts").append(item);
+  setTimeout(() => item.remove(), TOAST_MS);
 }
 
 function guard(action) {
@@ -32,7 +60,7 @@ function guard(action) {
     try {
       await action(event);
     } catch (error) {
-      alert(error.message);
+      toast(error.message, "error");
     }
   };
 }
@@ -89,20 +117,23 @@ function showLogin(message = "") {
   $("login-error").textContent = message;
   stopPolling();
   socket?.close();
+  setTimeout(() => $("pin").focus(), 0);
 }
 
 async function showApp() {
   $("login").hidden = true;
   $("app").hidden = false;
   connect();
+  quietly(loadPendingCount)();
+  quietly(loadSettings)();
   await openPage();
 }
 
-// Pages
+// Navigation
 
 function currentPage() {
   const name = location.hash.slice(1);
-  return PAGES.includes(name) ? name : "status";
+  return name in PAGES ? name : "status";
 }
 
 function stopPolling() {
@@ -120,10 +151,17 @@ function every(ms, action) {
 async function openPage() {
   stopPolling();
   const page = currentPage();
-  for (const name of PAGES) {
+  const [title, sub] = PAGES[page];
+  $("page-title").textContent = title;
+  $("page-sub").textContent = sub;
+  document.title = `${title} · ${$("brand-name").textContent} admin`;
+  for (const name of Object.keys(PAGES)) {
     $(`page-${name}`).classList.toggle("active", name === page);
-    document.querySelector(`.nav a[data-page="${name}"]`).classList.toggle("active", name === page);
   }
+  for (const link of document.querySelectorAll("[data-page]")) {
+    link.classList.toggle("active", link.dataset.page === page);
+  }
+  $("savebar").hidden = page !== "settings" || !Object.keys(edits).length;
   switch (page) {
     case "status":
       await Promise.all([every(STATUS_POLL_MS, loadSystem), quietly(loadRobot)()]);
@@ -142,75 +180,78 @@ async function openPage() {
       await every(LOGS_POLL_MS, loadLogs);
       break;
     case "settings":
-      await Promise.all([loadVolume(), loadRobot()]);
+      await Promise.all([loadVolume(), loadSettings()]);
       break;
   }
 }
 
 window.addEventListener("hashchange", guard(openPage));
 
-// Status
+// Dashboard
 
 async function loadSystem() {
   const s = await api("system");
 
-  $("temp").textContent = s.temperature_c == null ? "–" : `${s.temperature_c.toFixed(1)} °C`;
+  $("temp").textContent = s.temperature_c == null ? "–" : `${s.temperature_c.toFixed(1)}°C`;
   level($("temp"), s.temperature_c, 70, 80);
-  $("fan").textContent = s.fan_rpm == null ? "" : `Fan ${Math.round(s.fan_rpm).toLocaleString()} rpm`;
+  $("fan").textContent = s.fan_rpm == null ? "No fan reading" : `Fan ${Math.round(s.fan_rpm).toLocaleString()} rpm`;
 
   $("cpu").textContent = s.cpu_percent == null ? "–" : `${Math.round(s.cpu_percent)}%`;
   level($("cpu"), s.cpu_percent, 70, 90);
-  const load = s.load ? `Load ${s.load.join(" · ")}` : "";
-  const mhz = s.cpu_mhz ? ` · ${Math.round(s.cpu_mhz).toLocaleString()} MHz` : "";
-  $("load").textContent = `${load}${mhz} · ${s.cores} cores`;
+  const parts = [`${s.cores} cores`];
+  if (s.cpu_mhz) parts.push(`${(s.cpu_mhz / 1000).toFixed(1)} GHz`);
+  if (s.load) parts.push(`load ${s.load[0]}`);
+  $("load").textContent = parts.join(" · ");
 
-  for (const [key, label] of [["memory", "memory"], ["disk", "disk"]]) {
+  for (const key of ["memory", "disk"]) {
     const part = s[key];
     if (!part) continue;
     const share = (100 * part.used) / part.total;
-    $(label).textContent = `${Math.round(share)}%`;
-    level($(label), share, 80, 92);
-    $(`${label}-bar`).style.width = `${share}%`;
-    $(`${label}-bar`).style.background = share >= 92 ? "var(--danger)" : share >= 80 ? "var(--warn)" : "";
-    $(label).title = `${bytes(part.used)} of ${bytes(part.total)}`;
+    $(key).textContent = `${Math.round(share)}%`;
+    level($(key), share, 80, 92);
+    $(`${key}-bar`).style.width = `${share}%`;
+    $(`${key}-bar`).style.background = share >= 92 ? "var(--danger)" : share >= 80 ? "var(--warn)" : "";
+    $(`${key}-sub`).textContent = `${bytes(part.used)} of ${bytes(part.total)}`;
   }
-  $("swap").textContent = s.memory ? `${bytes(s.memory.used)} of ${bytes(s.memory.total)}` : "";
-  $("disk").nextElementSibling.title = s.disk ? `${bytes(s.disk.used)} of ${bytes(s.disk.total)}` : "";
 
   $("power").textContent = s.supply_volts == null ? "–" : `${s.supply_volts.toFixed(2)} V`;
   level($("power"), s.supply_volts == null ? null : 5.2 - s.supply_volts, 0.35, 0.45);
   const throttle = s.throttling;
   $("throttle").textContent = !throttle
-    ? ""
+    ? "No power reading"
     : throttle.now.length
       ? `Now: ${throttle.now.join(", ")}`
       : throttle.since_boot.length
-        ? `OK now; since boot: ${throttle.since_boot.join(", ")}`
-        : "No throttling since boot";
+        ? `Dipped since boot (${throttle.since_boot.join(", ")})`
+        : "Steady since boot";
 
-  $("wifi").textContent = s.wifi_dbm == null ? "–" : `${s.wifi_dbm} dBm`;
+  $("wifi").textContent = s.wifi_dbm == null ? "–" : s.wifi_dbm >= -60 ? "Strong" : s.wifi_dbm >= -70 ? "Fair" : "Weak";
   level($("wifi"), s.wifi_dbm == null ? null : -s.wifi_dbm, 67, 75);
-  $("ip").textContent = [s.ip, s.hostname].filter(Boolean).join(" · ");
+  $("ip").textContent = [s.wifi_dbm != null && `${s.wifi_dbm} dBm`, s.ip].filter(Boolean).join(" · ");
 
   setList($("system-facts"), [
-    ["Model", s.model],
-    ["OS", s.os],
+    ["Device", s.model],
+    ["Name", s.hostname],
+    ["Operating system", s.os],
     ["Kernel", s.kernel],
-    ["Up", duration(s.uptime_seconds)],
-    ["Robot running", duration(s.app.uptime_seconds)],
+    ["Pi up for", duration(s.uptime_seconds)],
+    ["Robot up for", duration(s.app.uptime_seconds)],
     ["Robot memory", s.app.memory ? bytes(s.app.memory) : null],
   ]);
 
   const alerts = [];
-  if (s.temperature_c >= 80) alerts.push(["bad", `Running hot at ${s.temperature_c.toFixed(0)} °C. Check the fan and airflow.`]);
+  if (s.temperature_c >= 80) alerts.push(["bad", `Running hot at ${s.temperature_c.toFixed(0)}°C. Check the fan and airflow.`]);
   if (throttle?.now.includes("under-voltage")) alerts.push(["bad", "Under-voltage right now: the power supply isn't keeping up."]);
-  else if (throttle?.since_boot.includes("under-voltage")) alerts.push(["warn", "The power supply dipped too low since boot. A 27 W Pi 5 supply avoids this."]);
+  else if (throttle?.since_boot.includes("under-voltage")) alerts.push(["warn", "The power supply dipped too low since the Pi started. The official 27 W Pi 5 supply avoids this."]);
   if (s.disk && s.disk.used / s.disk.total > 0.9) alerts.push(["bad", "Storage is over 90% full."]);
   $("alerts").replaceChildren(
     ...alerts.map(([kind, text]) => {
       const card = document.createElement("div");
-      card.className = `card alert ${kind}`;
-      card.textContent = text;
+      card.className = `alert ${kind}`;
+      card.innerHTML = `<svg class="icon ${kind}"><use href="#i-alert"/></svg>`;
+      const span = document.createElement("span");
+      span.textContent = text;
+      card.append(span);
       return card;
     }),
   );
@@ -219,27 +260,22 @@ async function loadSystem() {
 async function loadRobot() {
   const r = await api("robot");
   $("brand-name").textContent = r.assistant;
-  const yes = (value, text = "On") => (value ? text : "Off");
+  const on = (value) => (value ? "On" : "Off");
   setList($("robot-facts"), [
-    ["Claude", r.claude_key ? r.claude_model : "No API key"],
+    ["Brain", r.claude_key ? r.claude_model : "No Claude API key"],
     ["Voice", r.voice],
-    ["Wake word", r.wake_word ? `${r.wake_word} (≥ ${r.wake_threshold})` : "Off"],
-    ["Camera", yes(r.camera)],
-    ["Weather", yes(r.weather)],
-    ["Calendar", yes(r.calendar)],
-  ]);
-  setList($("config-facts"), [
-    ["Name", r.assistant],
-    ["Owner", r.owner ?? "Not set"],
-    ["Claude model", r.claude_model],
-    ["Claude API key", r.claude_key ? "Set" : "Missing"],
-    ["Voice", r.voice],
-    ["Speech model", r.speech_model],
-    ["Wake word", r.wake_word ?? "Off"],
-    ["Wake threshold", r.wake_threshold],
-    ["Weather", r.weather ? "Location set" : "No location"],
+    ["Wake word", r.wake_word ? r.wake_word.replace(/\.onnx$/, "").replaceAll("_", " ") : "Off"],
+    ["Camera", on(r.camera)],
+    ["Weather", r.weather ? "On" : "Off (no location set)"],
     ["Calendar", r.calendar ? "Signed in" : "Not signed in"],
   ]);
+}
+
+async function loadPendingCount() {
+  const people = await api("people");
+  const pending = people.filter((p) => p.status === "pending").length;
+  $("pending-count").hidden = !pending;
+  $("pending-count").textContent = pending;
 }
 
 // Live
@@ -250,17 +286,21 @@ function connect() {
   socket = new WebSocket(`${scheme}://${location.host}/ws`);
   socket.onmessage = (message) => onEvent(JSON.parse(message.data));
   socket.onclose = () => {
-    $("robot-state").textContent = "offline";
-    $("robot-state").className = "pill offline";
+    showState("offline");
     if (!$("app").hidden) setTimeout(connect, 2000);
   };
+}
+
+function showState(state) {
+  $("state-dot").className = `dot ${state}`;
+  $("robot-state").textContent = state;
+  $("robot-detail").textContent = STATE_TEXT[state] ?? "";
 }
 
 function onEvent(event) {
   switch (event.type) {
     case "state":
-      $("robot-state").textContent = event.state;
-      $("robot-state").className = `pill ${event.state}`;
+      showState(event.state);
       if (event.state !== "listening") $("partial").textContent = "";
       break;
     case "faces":
@@ -271,7 +311,7 @@ function onEvent(event) {
       renderTranscript(event.lines);
       break;
     case "partial":
-      $("partial").textContent = event.text ? `Hearing: ${event.text}` : "";
+      $("partial").textContent = event.text ? `Hearing: “${event.text}”` : "";
       break;
   }
 }
@@ -287,26 +327,33 @@ function drawFaces() {
   if (!faces) return;
   const sx = canvas.width / faces.width;
   const sy = canvas.height / faces.height;
-  ctx.lineWidth = 2 * devicePixelRatio;
-  ctx.font = `${13 * devicePixelRatio}px system-ui, sans-serif`;
+  const px = devicePixelRatio;
+  ctx.lineWidth = 2.5 * px;
+  ctx.font = `600 ${12.5 * px}px system-ui, sans-serif`;
   for (const face of faces.faces) {
-    const color = face.name ? "#3ddc97" : "#ffb84d";
+    const color = face.name ? "#34d399" : "#fbbf24";
     const [x, y, w, h] = [face.x * sx, face.y * sy, face.w * sx, face.h * sy];
     ctx.strokeStyle = color;
-    ctx.strokeRect(x, y, w, h);
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 10 * px);
+    ctx.stroke();
     const label = face.name ?? "Unknown";
-    const pad = 4 * devicePixelRatio;
-    const height = 18 * devicePixelRatio;
+    const pad = 7 * px;
+    const height = 22 * px;
+    const top = Math.max(0, y - height - 6 * px);
     ctx.fillStyle = color;
-    ctx.fillRect(x - ctx.lineWidth / 2, y - height, ctx.measureText(label).width + pad * 2, height);
-    ctx.fillStyle = "#06122b";
-    ctx.fillText(label, x + pad, y - pad * 1.3);
+    ctx.beginPath();
+    ctx.roundRect(x, top, ctx.measureText(label).width + pad * 2, height, 6 * px);
+    ctx.fill();
+    ctx.fillStyle = "#04122a";
+    ctx.fillText(label, x + pad, top + height - 7 * px);
   }
 }
 
 window.addEventListener("resize", drawFaces);
 
 function renderTranscript(lines) {
+  $("transcript-empty").hidden = lines.length > 0;
   $("transcript").replaceChildren(
     ...lines.map((line) => {
       const item = document.createElement("li");
@@ -324,24 +371,24 @@ function renderTranscript(lines) {
 $("camera").onerror = () => {
   if ($("camera").getAttribute("src")) $("camera-note").textContent = "The camera isn't available right now.";
 };
-$("camera").onload = () => {
-  $("camera-note").textContent = "Faces she recognizes are labeled by name.";
-};
 
-$("talk").onclick = guard(() => api("talk", { method: "POST" }));
+$("talk").onclick = guard(async () => {
+  await api("talk", { method: "POST" });
+  toast("She's listening.");
+});
 
 // People
 
 async function loadFacts(person, list, summary) {
   const facts = await api(`people/${person.id}/facts`);
-  summary.textContent = `Remembered facts (${facts.length})`;
+  summary.textContent = `Remembers ${facts.length} ${facts.length === 1 ? "thing" : "things"}`;
   list.replaceChildren(
     ...facts.map((fact) => {
       const item = document.createElement("li");
       item.textContent = fact.text;
       const remove = document.createElement("button");
       remove.textContent = "✕";
-      remove.title = "Forget this fact";
+      remove.title = "Forget this";
       remove.onclick = guard(async () => {
         await api(`facts/${fact.id}`, { method: "DELETE" });
         await loadFacts(person, list, summary);
@@ -357,21 +404,25 @@ function renderPerson(person) {
   const q = (selector) => card.querySelector(selector);
   const update = (changes) => api(`people/${person.id}`, { method: "PATCH", body: changes });
 
-  if (person.has_photo) q(".photo").src = `/api/people/${person.id}/photo?t=${Date.now()}`;
+  if (person.has_photo) q(".avatar").src = `/api/people/${person.id}/photo?t=${Date.now()}`;
   q(".name").value = person.name;
   q(".name").onchange = guard(async (event) => {
     await update({ name: event.target.value });
+    toast(`Renamed to ${event.target.value}.`);
     await loadPeople();
   });
-  q(".badge").textContent = person.status;
-  q(".badge").classList.add(person.status);
+  q(".tag").textContent = person.status === "pending" ? "Needs approval" : "Active";
+  q(".tag").classList.add(person.status);
   q(".meta").textContent = `${person.samples} face samples · last seen ${when(person.last_seen)}`;
   q(".greeting").value = person.greeting ?? "";
-  q(".greeting").onchange = guard((event) => update({ greeting: event.target.value }));
+  q(".greeting").onchange = guard(async (event) => {
+    await update({ greeting: event.target.value });
+    toast("Greeting saved.");
+  });
 
   const list = q(".facts ul");
   const summary = q(".facts summary");
-  summary.textContent = `Remembered facts (${person.facts})`;
+  summary.textContent = `Remembers ${person.facts} ${person.facts === 1 ? "thing" : "things"}`;
   q(".facts").ontoggle = guard(() => loadFacts(person, list, summary));
   q(".fact-form").onsubmit = guard(async (event) => {
     const input = event.target.querySelector("input");
@@ -383,11 +434,13 @@ function renderPerson(person) {
   q(".approve").hidden = person.status !== "pending";
   q(".approve").onclick = guard(async () => {
     await update({ status: "active" });
+    toast(`${person.name} approved. She'll greet them by name.`);
     await loadPeople();
   });
   q(".delete").onclick = guard(async () => {
-    if (!confirm(`Forget ${person.name}? Face samples, facts, visits, and photo are deleted.`)) return;
+    if (!confirm(`Forget ${person.name}? Their face samples, facts, visits, and photo are deleted.`)) return;
     await api(`people/${person.id}`, { method: "DELETE" });
+    toast(`Forgot ${person.name}.`);
     await loadPeople();
   });
   return card;
@@ -396,8 +449,11 @@ function renderPerson(person) {
 async function loadPeople() {
   const people = await api("people");
   const container = $("people");
+  const pending = people.filter((p) => p.status === "pending").length;
+  $("pending-count").hidden = !pending;
+  $("pending-count").textContent = pending;
   if (!people.length) {
-    container.textContent = "Nobody enrolled yet.";
+    container.innerHTML = '<p class="empty">Nobody yet. Add someone above.</p>';
     return;
   }
   const pendingFirst = [...people].sort((a, b) => (b.status === "pending") - (a.status === "pending"));
@@ -418,7 +474,9 @@ async function pollEnrollment() {
   $("enroll-panel").hidden = true;
   $("enroll-start").disabled = false;
   $("enroll-message").textContent = "";
-  alert(status.error ? `Enrollment failed: ${status.error}` : `Enrolled ${status.name} (${status.saved} samples).`);
+  if (status.error) toast(`Capture failed: ${status.error}`, "error");
+  else toast(`Added ${status.name} with ${status.saved} face samples.`);
+  $("enroll-name").value = "";
   await loadPeople();
 }
 
@@ -436,18 +494,18 @@ $("enroll-form").onsubmit = guard(async () => {
 
 async function loadVisits() {
   const visits = await api("visits");
+  $("visits-empty").hidden = visits.length > 0;
   $("visits").replaceChildren(
     ...visits.map((visit) => {
-      const item = document.createElement("li");
-      const name = document.createElement("span");
-      name.textContent = `${visit.name}${visit.greeted ? " · greeted" : ""}`;
-      const time = document.createElement("time");
-      time.textContent = when(visit.seen_at);
-      item.append(name, time);
-      return item;
+      const row = document.createElement("tr");
+      for (const text of [visit.name, when(visit.seen_at), visit.greeted ? "Yes" : "Smiled"]) {
+        const cell = document.createElement("td");
+        cell.textContent = text;
+        row.append(cell);
+      }
+      return row;
     }),
   );
-  if (!visits.length) $("visits").textContent = "No visits yet.";
 }
 
 // Logs
@@ -457,18 +515,18 @@ async function loadLogs() {
   const onlyProblems = $("errors-only").checked;
   const box = $("logs");
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const shown = lines.filter((line) => !onlyProblems || / (WARNING|ERROR|CRITICAL) |Traceback/.test(line));
   box.replaceChildren(
-    ...lines
-      .filter((line) => !onlyProblems || / (WARNING|ERROR|CRITICAL) |Traceback/.test(line))
-      .map((line) => {
-        const span = document.createElement("span");
-        if (/ (ERROR|CRITICAL) |Traceback/.test(line)) span.className = "error";
-        else if (/ WARNING /.test(line)) span.className = "warning";
-        span.textContent = `${line}\n`;
-        return span;
-      }),
+    ...shown.map((line) => {
+      const span = document.createElement("span");
+      if (/ (ERROR|CRITICAL) |Traceback/.test(line)) span.className = "error";
+      else if (/ WARNING /.test(line)) span.className = "warning";
+      span.textContent = `${line}\n`;
+      return span;
+    }),
   );
-  if (!lines.length) box.textContent = "No logs (the robot isn't running as a service here).";
+  if (!lines.length) box.textContent = "No logs here: the robot isn't running as a service.";
+  else if (!shown.length) box.textContent = "No warnings or errors. All good.";
   if (atBottom) box.scrollTop = box.scrollHeight;
 }
 
@@ -493,7 +551,141 @@ $("volume").oninput = () => {
 
 $("volume").onchange = guard(async () => {
   await api("volume", { method: "PUT", body: { percent: Number($("volume").value) } });
+  toast(`Volume set to ${$("volume").value}%.`);
 });
+
+function control(setting, value) {
+  const id = `setting-${setting.key}`;
+  if (setting.kind === "toggle") {
+    const label = document.createElement("label");
+    label.className = "switch";
+    label.innerHTML = `<input type="checkbox" id="${id}"><span></span>`;
+    const input = label.querySelector("input");
+    input.checked = Boolean(value);
+    input.onchange = () => edit(setting, input.checked);
+    return label;
+  }
+  if (setting.kind === "choice") {
+    const select = document.createElement("select");
+    select.id = id;
+    for (const option of settings.choices[setting.key]) {
+      const item = document.createElement("option");
+      item.value = option;
+      item.textContent = option;
+      select.append(item);
+    }
+    select.value = value;
+    select.onchange = () => edit(setting, select.value);
+    return select;
+  }
+  const input = document.createElement("input");
+  input.id = id;
+  if (setting.kind === "number") {
+    input.type = "number";
+    input.min = setting.minimum;
+    input.max = setting.maximum;
+    input.step = setting.step;
+    input.value = value ?? "";
+    input.placeholder = setting.optional ? "Not set" : "";
+    input.oninput = () => edit(setting, input.value === "" ? null : Number(input.value));
+    const wrap = document.createElement("div");
+    wrap.className = "number";
+    const unit = document.createElement("span");
+    unit.className = "unit";
+    unit.textContent = setting.unit;
+    wrap.append(input, unit);
+    return wrap;
+  }
+  input.value = value ?? "";
+  input.placeholder = setting.optional ? "Not set" : "";
+  input.oninput = () => edit(setting, input.value);
+  return input;
+}
+
+function edit(setting, value) {
+  const original = settings.values[setting.key] ?? null;
+  if (value === original || (value === "" && original === null)) delete edits[setting.key];
+  else edits[setting.key] = value;
+  document.querySelector(`[data-key="${setting.key}"]`).classList.toggle("changed", setting.key in edits);
+  const count = Object.keys(edits).length;
+  $("savebar").hidden = !count;
+  $("savebar-text").textContent = `${count} unsaved ${count === 1 ? "change" : "changes"}`;
+}
+
+function renderSettings() {
+  for (const key of Object.keys(edits)) delete edits[key];
+  $("savebar").hidden = true;
+  const groups = new Map();
+  for (const setting of settings.settings) {
+    if (!groups.has(setting.group)) groups.set(setting.group, []);
+    groups.get(setting.group).push(setting);
+  }
+  $("settings-form").replaceChildren(
+    ...[...groups].map(([group, items]) => {
+      const panel = document.createElement("article");
+      panel.className = "panel settings-group";
+      const heading = document.createElement("h2");
+      heading.textContent = group;
+      panel.append(heading);
+      for (const setting of items) {
+        const row = document.createElement("div");
+        row.className = "setting";
+        row.dataset.key = setting.key;
+        const text = document.createElement("div");
+        text.className = "setting-text";
+        const label = document.createElement("label");
+        label.className = "setting-label";
+        label.htmlFor = `setting-${setting.key}`;
+        label.textContent = setting.label;
+        const help = document.createElement("div");
+        help.className = "setting-help";
+        help.textContent = setting.help;
+        text.append(label, help);
+        const holder = document.createElement("div");
+        holder.className = "setting-control";
+        holder.append(control(setting, settings.values[setting.key]));
+        row.append(text, holder);
+        panel.append(row);
+      }
+      return panel;
+    }),
+  );
+}
+
+async function loadSettings() {
+  settings = await api("settings");
+  $("restart-banner").hidden = !settings.restart_needed;
+  if (currentPage() === "settings") renderSettings();
+}
+
+$("save").onclick = guard(async () => {
+  settings = await api("settings", { method: "PUT", body: { changes: { ...edits } } });
+  renderSettings();
+  $("restart-banner").hidden = !settings.restart_needed;
+  toast("Settings saved. Restart to apply them.");
+});
+
+$("discard").onclick = () => renderSettings();
+
+async function restart() {
+  if (!confirm("Restart the robot? She'll be back in about 30 seconds.")) return;
+  await api("restart", { method: "POST" });
+  toast("Restarting…");
+  $("restart-banner").hidden = true;
+  const back = async () => {
+    try {
+      await api("session");
+      toast("She's back.");
+      await loadSettings();
+    } catch {
+      setTimeout(back, RESTART_WAIT_MS);
+    }
+  };
+  setTimeout(back, RESTART_WAIT_MS * 5);
+}
+
+$("restart").onclick = guard(restart);
+$("restart-now").onclick = guard(restart);
 
 // Session
 

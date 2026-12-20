@@ -26,8 +26,9 @@ from pi_face_greeter.camera import Camera, CameraError, encode_jpeg
 from pi_face_greeter.config import Config, WebConfig
 from pi_face_greeter.enrollment import Enroller, photo_path
 from pi_face_greeter.events import EventBus
+from pi_face_greeter.settings import SettingsError, SettingsFile
 from pi_face_greeter.store import DuplicateNameError, Person, Store, UnknownPersonError
-from pi_face_greeter.system import SystemMonitor, recent_logs
+from pi_face_greeter.system import SystemMonitor, recent_logs, restart_service
 from pi_face_greeter.vision import EMBEDDING_MODEL_ID
 from pi_face_greeter.volume import Volume, VolumeError
 
@@ -104,6 +105,10 @@ class VolumeLevel(BaseModel):
     percent: int = Field(ge=0, le=100)
 
 
+class SettingsChange(BaseModel):
+    changes: dict[str, str | float | bool | None]
+
+
 class Login(BaseModel):
     pin: str = Field(max_length=64)
 
@@ -169,7 +174,7 @@ def page(name: str) -> str:
         digest = hashlib.sha256((STATIC_DIR / match[1]).read_bytes()).hexdigest()[:12]
         return f'"/static/{match[1]}?v={digest}"'
 
-    return STATIC_LINK.sub(tagged, (STATIC_DIR / name).read_text())
+    return STATIC_LINK.sub(tagged, (STATIC_DIR / name).read_text(encoding="utf-8"))
 
 
 def create_app(services: Services) -> FastAPI:
@@ -272,6 +277,27 @@ def create_app(services: Services) -> FastAPI:
             "calendar": secrets.google_refresh_token is not None,
             "camera": services.camera is not None,
         }
+
+    settings_file = SettingsFile(services.config)
+
+    @app.get("/api/settings", dependencies=[Admin])
+    def settings() -> dict[str, Any]:
+        try:
+            return settings_file.describe()
+        except SettingsError as exc:
+            raise HTTPException(500, str(exc)) from exc
+
+    @app.put("/api/settings", dependencies=[Admin])
+    def change_settings(body: SettingsChange) -> dict[str, Any]:
+        try:
+            return settings_file.update(body.changes)
+        except SettingsError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/restart", status_code=202, dependencies=[Admin])
+    def restart() -> None:
+        if not restart_service():
+            raise HTTPException(503, "The robot isn't running as a service, so restart it by hand")
 
     @app.get("/api/logs", dependencies=[Admin])
     def logs() -> list[str]:

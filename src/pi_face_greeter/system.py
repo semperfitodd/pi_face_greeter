@@ -29,7 +29,7 @@ THROTTLE_FLAGS = {
 
 def read(path: Path) -> str | None:
     try:
-        return path.read_text().strip().rstrip("\x00")
+        return path.read_text(encoding="utf-8", errors="replace").strip().rstrip("\x00")
     except OSError:
         return None
 
@@ -187,3 +187,13 @@ def recent_logs(lines: int = LOG_LINES) -> list[str]:
         "journalctl", "--user-unit", SERVICE, "-n", str(lines), "-o", "short-iso", "--no-pager"
     )
     return output.splitlines() if output else []
+
+
+def restart_service() -> bool:
+    """Asks systemd to restart the robot; False when it isn't running under systemd."""
+    if "INVOCATION_ID" not in os.environ or not shutil.which("systemctl"):
+        return False
+    subprocess.Popen(
+        ["systemctl", "--user", "--no-block", "restart", SERVICE], start_new_session=True
+    )
+    return True

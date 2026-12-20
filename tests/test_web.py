@@ -201,3 +201,15 @@ def test_admin_sees_system_health_robot_settings_and_logs(client: TestClient) ->
     robot = client.get("/api/robot").json()
     assert robot["assistant"] == "Freyja" and robot["claude_key"] is False
     assert isinstance(client.get("/api/logs").json(), list)
+
+
+def test_admin_edits_settings_and_restart_needs_a_service(client: TestClient) -> None:
+    assert client.get("/api/settings").status_code == 401
+    login(client)
+    described = client.get("/api/settings").json()
+    assert {s["key"] for s in described["settings"]} >= {"wake.threshold", "audio_out.voice"}
+    changed = client.put("/api/settings", json={"changes": {"wake.patience": 4}}).json()
+    assert changed["values"]["wake.patience"] == 4 and changed["restart_needed"]
+    bad = client.put("/api/settings", json={"changes": {"wake.patience": 0}})
+    assert bad.status_code == 422
+    assert client.post("/api/restart").status_code == 503
