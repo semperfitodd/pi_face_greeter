@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from pi_face_greeter.config import load_config
+from pi_face_greeter.config import StreetAddress, load_config
 from pi_face_greeter.enrollment import photo_path
 from pi_face_greeter.events import EventBus
 from pi_face_greeter.geocode import AddressNotFoundError, Place
@@ -219,8 +219,8 @@ def test_admin_edits_settings_and_restart_needs_a_service(client: TestClient) ->
 def test_admin_sets_the_owner_and_locates_the_office(
     client: TestClient, services: Services
 ) -> None:
-    def locate(address: str) -> Place:
-        if "nowhere" in address:
+    def locate(address: StreetAddress) -> Place:
+        if address.street == "nowhere":
             raise AddressNotFoundError("no match")
         return Place(38.9, -77.0)
 
@@ -228,7 +228,7 @@ def test_admin_sets_the_owner_and_locates_the_office(
     assert client.get("/api/owner").status_code == 401
     login(client)
     empty = client.get("/api/owner").json()
-    assert empty["person"] is None and not empty["office"]["address"]
+    assert empty["person"] is None and empty["office"]["address"] is None
     assert [c["id"] for c in empty["connectors"]] == ["weather", "calendar"]
 
     todd = services.store.add_person("Todd")
@@ -236,9 +236,17 @@ def test_admin_sets_the_owner_and_locates_the_office(
     assert chosen["person"]["name"] == "Todd" and chosen["person"]["owner"]
     assert client.put("/api/owner", json={"person_id": 999}).status_code == 404
 
-    located = client.put("/api/owner/office", json={"address": " 1  Main St "}).json()
-    assert located["office"] == {"address": "1 Main St", "latitude": 38.9, "longitude": -77.0}
+    office = {"street": " 1 Main St ", "city": "Springfield", "state": "IL", "zip_code": "62701"}
+    located = client.put("/api/owner/office", json={"address": office}).json()
+    assert located["office"] == {
+        "address": {**office, "street": "1 Main St"},
+        "latitude": 38.9,
+        "longitude": -77.0,
+    }
     assert located["connectors"][0]["connected"] and located["restart_needed"]
-    assert client.put("/api/owner/office", json={"address": "nowhere"}).status_code == 422
-    cleared = client.put("/api/owner/office", json={"address": ""}).json()
+    nowhere = {**office, "street": "nowhere"}
+    assert client.put("/api/owner/office", json={"address": nowhere}).status_code == 422
+    blank_city = {**office, "city": " "}
+    assert client.put("/api/owner/office", json={"address": blank_city}).status_code == 422
+    cleared = client.put("/api/owner/office", json={"address": None}).json()
     assert cleared["office"]["latitude"] is None

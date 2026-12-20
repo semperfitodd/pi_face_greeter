@@ -8,7 +8,13 @@ from typing import Any
 
 import pytest
 
-from pi_face_greeter.config import CalendarConfig, OfficeConfig, WeatherConfig, load_config
+from pi_face_greeter.config import (
+    CalendarConfig,
+    OfficeConfig,
+    StreetAddress,
+    WeatherConfig,
+    load_config,
+)
 from pi_face_greeter.gcal import (
     TOKEN_URL,
     Calendar,
@@ -19,7 +25,7 @@ from pi_face_greeter.gcal import (
     pkce_pair,
     set_env_value,
 )
-from pi_face_greeter.geocode import AddressNotFoundError, locate
+from pi_face_greeter.geocode import AddressNotFoundError, Place, locate
 from pi_face_greeter.orchestrator import greeting_notes
 from pi_face_greeter.store import Person
 from pi_face_greeter.tools import Toolbox, owner_tools, public_tools
@@ -43,7 +49,8 @@ FORECAST = {
 }
 
 
-OFFICE = OfficeConfig(address="1 Main St", latitude=1, longitude=2)
+ADDRESS = StreetAddress(street="1 Main St", city="Springfield", state="IL", zip_code="62701")
+OFFICE = OfficeConfig(address=ADDRESS, latitude=1, longitude=2)
 
 
 def person(name: str, owner: bool = False) -> Person:
@@ -77,18 +84,38 @@ def test_weather_is_for_the_office_once_its_address_is_located(tmp_path: Path) -
     assert weather is not None and weather.office == OFFICE
 
 
-def test_locating_an_address() -> None:
+def test_locating_an_address_field_by_field() -> None:
     asked: list[dict[str, str]] = []
 
     def fetch(url: str, params: dict[str, str]) -> Any:
         asked.append(params)
-        return [{"lat": "38.89767", "lon": "-77.03655", "display_name": "..."}] if asked else []
+        return [{"lat": "39.80171", "lon": "-89.64371"}]
 
-    place = locate("1600 Pennsylvania Ave, Washington DC", fetch)
-    assert (place.latitude, place.longitude) == (38.8977, -77.0366)
-    assert asked[0]["q"] == "1600 Pennsylvania Ave, Washington DC"
+    place = locate(ADDRESS, fetch)
+    assert (place.latitude, place.longitude) == (39.8017, -89.6437)
+    assert asked == [
+        {
+            "street": "1 Main St",
+            "city": "Springfield",
+            "state": "IL",
+            "postalcode": "62701",
+            "format": "jsonv2",
+            "limit": "1",
+        }
+    ]
+
+
+def test_locating_falls_back_to_the_whole_address() -> None:
+    asked: list[dict[str, str]] = []
+
+    def fetch(url: str, params: dict[str, str]) -> Any:
+        asked.append(params)
+        return [{"lat": "1", "lon": "2"}] if "q" in params else []
+
+    assert locate(ADDRESS, fetch) == Place(1.0, 2.0)
+    assert asked[-1]["q"] == "1 Main St, Springfield, IL 62701"
     with pytest.raises(AddressNotFoundError):
-        locate("nowhere at all", lambda *_: [])
+        locate(ADDRESS, lambda *_: [])
 
 
 class FakeGoogle:

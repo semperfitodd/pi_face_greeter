@@ -1,9 +1,17 @@
 import os
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StringConstraints,
+    ValidationError,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CONFIG_RELATIVE_PATH = Path("config") / "config.yaml"
@@ -100,8 +108,21 @@ class LoggingConfig(Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
 
+AddressLine = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class StreetAddress(Section):
+    street: AddressLine
+    city: AddressLine
+    state: AddressLine
+    zip_code: AddressLine
+
+    def __str__(self) -> str:
+        return f"{self.street}, {self.city}, {self.state} {self.zip_code}"
+
+
 class OfficeConfig(Section):
-    address: str | None = None
+    address: StreetAddress | None = None
     """Set from the admin page, which also looks up its coordinates for the weather."""
     latitude: float | None = Field(None, ge=-90, le=90)
     longitude: float | None = Field(None, ge=-180, le=180)

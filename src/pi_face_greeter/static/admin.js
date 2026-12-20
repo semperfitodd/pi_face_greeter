@@ -40,7 +40,12 @@ async function api(path, options = {}) {
   }
   if (!response.ok) {
     const problem = await response.json().catch(() => ({}));
-    const detail = typeof problem.detail === "string" ? problem.detail : response.statusText;
+    const detail =
+      typeof problem.detail === "string"
+        ? problem.detail
+        : Array.isArray(problem.detail)
+          ? problem.detail.map((item) => `${item.loc.at(-1).replace("_", " ")}: ${item.msg}`).join("; ")
+          : response.statusText;
     throw new Error(detail);
   }
   return response.status === 204 || response.status === 202 ? null : response.json();
@@ -548,8 +553,11 @@ function renderConnectors(connectors) {
   );
 }
 
+const ADDRESS_FIELDS = ["street", "city", "state", "zip_code"];
+
 function renderOffice(office) {
-  $("office-address").value = office.address ?? "";
+  const form = $("office-form");
+  for (const field of ADDRESS_FIELDS) form.elements[field].value = office.address?.[field] ?? "";
   const status = $("office-status");
   status.classList.toggle("ok", Boolean(office.latitude != null));
   status.innerHTML = '<svg class="icon"><use href="#i-pin"/></svg><span></span>';
@@ -642,18 +650,28 @@ $("owner-change").onclick = guard(async () => {
   await loadOwner();
 });
 
-$("office-form").onsubmit = guard(async () => {
-  const button = $("office-form").querySelector("button");
-  button.disabled = true;
+async function saveOffice(address) {
+  const buttons = $("office-form").querySelectorAll("button");
+  buttons.forEach((button) => (button.disabled = true));
   try {
-    const data = await api("owner/office", { method: "PUT", body: { address: $("office-address").value } });
+    const data = await api("owner/office", { method: "PUT", body: { address } });
     renderOffice(data.office);
     renderConnectors(data.connectors);
     showRestartNeeded(data.restart_needed);
-    toast(data.office.address ? "Office located." : "Office address cleared.");
+    toast(address ? "Office found on the map." : "Office address cleared.");
   } finally {
-    button.disabled = false;
+    buttons.forEach((button) => (button.disabled = false));
   }
+}
+
+$("office-form").onsubmit = guard(() => {
+  const form = $("office-form");
+  return saveOffice(Object.fromEntries(ADDRESS_FIELDS.map((f) => [f, form.elements[f].value.trim()])));
+});
+
+$("office-clear").onclick = guard(async () => {
+  if (!confirm("Clear the office address? Weather turns off until you add it again.")) return;
+  await saveOffice(null);
 });
 
 addFact(() => owner.id, $("owner-fact-form"), loadOwnerFacts);

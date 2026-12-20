@@ -181,13 +181,24 @@
             <div class="columns">
               <article class="panel">
                 <div class="panel-head"><h2>Office</h2></div>
-                <form id="office-form">
-                  <label class="field-label" for="office-address">Address</label>
-                  <div class="inline-form tight">
-                    <input id="office-address" maxlength="200" placeholder="Street, city, state" autocomplete="street-address">
-                    <button class="btn primary">Save</button>
+                <form id="office-form" class="address-form">
+                  <label class="field street">Street
+                    <input name="street" maxlength="100" placeholder="123 Main St, Suite 4" autocomplete="address-line1" required>
+                  </label>
+                  <label class="field city">City
+                    <input name="city" maxlength="100" autocomplete="address-level2" required>
+                  </label>
+                  <label class="field state">State
+                    <input name="state" maxlength="100" placeholder="VA" autocomplete="address-level1" required>
+                  </label>
+                  <label class="field zip">ZIP
+                    <input name="zip_code" maxlength="100" inputmode="numeric" autocomplete="postal-code" required>
+                  </label>
+                  <div class="form-actions">
+                    <p class="field-note" id="office-status"></p>
+                    <button type="button" class="btn ghost small" id="office-clear">Clear</button>
+                    <button class="btn primary small">Save address</button>
                   </div>
-                  <p class="field-note" id="office-status"></p>
                 </form>
               </article>
               <article class="panel">

@@ -10,7 +10,14 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
-from pi_face_greeter.config import CONFIG_RELATIVE_PATH, Config, merge, read_yaml, settings_path
+from pi_face_greeter.config import (
+    CONFIG_RELATIVE_PATH,
+    Config,
+    StreetAddress,
+    merge,
+    read_yaml,
+    settings_path,
+)
 from pi_face_greeter.models import VOICES, models_dir
 
 CLAUDE_MODELS = ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5")
@@ -218,9 +225,13 @@ class SettingsFile:
         return self.describe()
 
     def set_office(
-        self, address: str | None, latitude: float | None, longitude: float | None
+        self, address: StreetAddress | None, latitude: float | None, longitude: float | None
     ) -> None:
-        office = {"address": address, "latitude": latitude, "longitude": longitude}
+        office = {
+            "address": address.model_dump() if address else None,
+            "latitude": latitude,
+            "longitude": longitude,
+        }
         self._save(merge(self.saved(), {"office": office}))
 
     def _save(self, overrides: dict[str, Any]) -> None:

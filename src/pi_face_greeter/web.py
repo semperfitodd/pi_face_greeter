@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
 
 from pi_face_greeter.camera import Camera, CameraError, encode_jpeg
-from pi_face_greeter.config import Config, WebConfig
+from pi_face_greeter.config import Config, StreetAddress, WebConfig
 from pi_face_greeter.enrollment import Enroller, photo_path
 from pi_face_greeter.events import EventBus
 from pi_face_greeter.fetch import HttpError
@@ -118,8 +118,8 @@ class OwnerChoice(BaseModel):
 
 
 class OfficeAddress(BaseModel):
-    address: str = Field(max_length=200)
-    """An empty address clears the office location."""
+    address: StreetAddress | None
+    """None clears the office location."""
 
 
 class Login(BaseModel):
@@ -352,8 +352,7 @@ def create_app(services: Services) -> FastAPI:
 
     @app.put("/api/owner/office", dependencies=[Admin])
     def set_office(body: OfficeAddress) -> dict[str, Any]:
-        address = " ".join(body.address.split()) or None
-        place = None
+        address, place = body.address, None
         if address:
             try:
                 place = services.locate(address)

@@ -358,7 +358,8 @@ class Orchestrator:
 
     @property
     def office(self) -> str | None:
-        return self.config.office.address
+        address = self.config.office.address
+        return str(address) if address else None
 
     def _in_view(self) -> set[int]:
         """Ids of the people the camera recognizes right now."""

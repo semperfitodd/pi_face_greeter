@@ -314,7 +314,7 @@ def _chat(args: argparse.Namespace, config: Config) -> int:
             return 1
         now = datetime.now(UTC)
         weather, calendar = build_weather(config), build_calendar(config)
-        office = config.office.address
+        office = str(config.office.address) if config.office.address else None
         notes: tuple[str, ...] = ()
         if person:
             last = store.last_visit(person.id, greeted_only=True)

@@ -55,7 +55,7 @@ greeter:
   presence_grace_seconds: 8.0
 
 office:
-  address: null            # set on the admin page's Owner tab, which also finds the coordinates
+  address: null            # street, city, state, zip_code; set on the admin page's Owner tab
   latitude: null           # weather is off until the office is located
   longitude: null
 
