@@ -309,7 +309,7 @@ def _chat(args: argparse.Namespace, config: Config) -> int:
         extras = info_tools(config.brain, person, weather, calendar, lambda: datetime.now(UTC))
         conversation = brain.converse(
             build_context(store, person, now, greeting, notes),
-            conversation_tools(store, person.id if person else None, extras=extras),
+            conversation_tools(store, person, extras=extras),
         )
         if person:
             store.record_visit(person.id, greeted=True, at=now)

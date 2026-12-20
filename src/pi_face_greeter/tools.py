@@ -52,6 +52,8 @@ class Tool:
 class Toolbox:
     tools: dict[str, Tool] = field(default_factory=dict)
     ended: bool = False
+    people: dict[str, Person] = field(default_factory=dict)
+    """Recognized people in the conversation, by casefolded name."""
 
     def add(self, tool: Tool) -> None:
         self.tools[tool.name] = tool
@@ -92,23 +94,36 @@ def end_conversation_tool(toolbox: Toolbox) -> Tool:
     )
 
 
-def remember_fact_tool(store: Store, person_id: int) -> Tool:
+def remember_fact_tool(store: Store, people: dict[str, Person]) -> Tool:
     def remember(args: dict[str, str]) -> str:
-        added = store.add_fact(person_id, args["fact"])
+        person = people.get(args["person"].strip().casefold())
+        if person is None:
+            here = ", ".join(p.name for p in people.values())
+            raise ValueError(f"{args['person']} isn't in this conversation (here: {here})")
+        added = store.add_fact(person.id, args["fact"])
         return "Saved." if added else "Already known or not saveable."
 
     return Tool(
         name="remember_fact",
         description=(
-            "Save a lasting fact about the person you're talking with, such as family, work, "
+            "Save a lasting fact about someone in this conversation, such as family, work, "
             "hobbies, plans, or preferences, so you can bring it up in future conversations. "
-            "Don't save small talk, moods, or anything about other people. Don't mention "
-            "that you're saving it."
+            "Don't save small talk, moods, or anything about people who aren't here. Don't "
+            "mention that you're saving it."
         ),
         handler=remember,
-        params={"fact": "One short third-person sentence, e.g. 'Plays hockey on Thursdays.'"},
+        params={
+            "person": "The name of who it's about, as you know them in this conversation.",
+            "fact": "One short third-person sentence, e.g. 'Plays hockey on Thursdays.'",
+        },
         max_length=200,
     )
+
+
+def join(toolbox: Toolbox, store: Store, person: Person) -> None:
+    """Adds someone to the conversation, so facts can be saved about them by name."""
+    toolbox.people[person.name.casefold()] = person
+    toolbox.add(remember_fact_tool(store, toolbox.people))
 
 
 LearnName = Callable[[str], int]
@@ -119,7 +134,7 @@ def learn_name_tool(toolbox: Toolbox, store: Store, save: LearnName) -> Tool:
     def learn(args: dict[str, str]) -> str:
         person_id = save(args["name"])
         toolbox.tools.pop(LEARN_NAME)
-        toolbox.add(remember_fact_tool(store, person_id))
+        join(toolbox, store, store.get_person(person_id))
         return "Saved. You'll recognize them next time once the owner approves."
 
     return Tool(
@@ -187,7 +202,7 @@ def info_tools(
 
 def conversation_tools(
     store: Store,
-    person_id: int | None,
+    person: Person | None,
     learn_name: LearnName | None = None,
     extras: Sequence[Tool] = (),
 ) -> Toolbox:
@@ -195,8 +210,8 @@ def conversation_tools(
     toolbox.add(end_conversation_tool(toolbox))
     for tool in extras:
         toolbox.add(tool)
-    if person_id is not None:
-        toolbox.add(remember_fact_tool(store, person_id))
+    if person is not None:
+        join(toolbox, store, person)
     elif learn_name is not None:
         toolbox.add(learn_name_tool(toolbox, store, learn_name))
     return toolbox

@@ -16,13 +16,14 @@ from pi_face_greeter.brain import (
     Brain,
     Context,
     build_context,
+    camera_note,
     describe_last_seen,
     sentences,
     template_greeting,
 )
 from pi_face_greeter.config import BrainConfig
 from pi_face_greeter.store import Store
-from pi_face_greeter.tools import conversation_tools
+from pi_face_greeter.tools import conversation_tools, join
 
 NOW = datetime(2026, 12, 6, 15, 30, tzinfo=UTC)
 
@@ -106,8 +107,9 @@ def store(tmp_path: Path) -> Iterator[Store]:
 
 def converse(client: FakeClient, store: Store, person_id: int | None = None, **config: Any):
     brain = Brain(BrainConfig(**config), None, client)
-    context = Context(NOW, "Ava" if person_id else None)
-    return brain.converse(context, conversation_tools(store, person_id))
+    person = store.get_person(person_id) if person_id else None
+    context = Context(NOW, person.name if person else None)
+    return brain.converse(context, conversation_tools(store, person))
 
 
 def test_sentences_regroups_stream() -> None:
@@ -156,7 +158,10 @@ def test_remember_fact_tool_saves_and_continues(store: Store) -> None:
     ava = store.add_person("Ava")
     client = FakeClient(
         [
-            response(text("Hockey, nice!"), tool_use("remember_fact", {"fact": "Plays hockey."})),
+            response(
+                text("Hockey, nice!"),
+                tool_use("remember_fact", {"person": "ava", "fact": "Plays hockey."}),
+            ),
             response(text("What position do you play?")),
         ]
     )
@@ -177,7 +182,7 @@ def test_invalid_tool_input_is_reported(store: Store) -> None:
     ava = store.add_person("Ava")
     client = FakeClient(
         [
-            response(tool_use("remember_fact", {"fact": "x", "extra": "y"})),
+            response(tool_use("remember_fact", {"person": "Ava", "fact": "x", "extra": "y"})),
             response(text("Okay.")),
         ]
     )
@@ -189,7 +194,9 @@ def test_invalid_tool_input_is_reported(store: Store) -> None:
 
 
 def test_stranger_has_no_memory_tool(store: Store) -> None:
-    client = FakeClient([response(tool_use("remember_fact", {"fact": "Likes cats."})), response()])
+    client = FakeClient(
+        [response(tool_use("remember_fact", {"person": "Ava", "fact": "Likes cats."})), response()]
+    )
     list(converse(client, store).reply("I like cats"))
     result = client.requests[1]["messages"][-1]["content"][0]
     assert result["is_error"] is True
@@ -290,3 +297,39 @@ def test_cutting_a_reply_short_keeps_only_what_was_said(store: Store) -> None:
     ]
     assert list(conversation.reply("stop")) == ["Okay!"]
     assert [m["role"] for m in conversation.messages] == ["user", "assistant"] * 2
+
+
+def test_facts_are_saved_only_about_people_in_the_conversation(store: Store) -> None:
+    ava, kai = store.add_person("Ava"), store.add_person("Kai")
+    client = FakeClient(
+        [
+            response(
+                tool_use("remember_fact", {"person": "Kai", "fact": "Loves soccer."}),
+            ),
+            response(text("Cool.")),
+        ]
+    )
+    conversation = converse(client, store, ava.id)
+    list(conversation.reply("Kai loves soccer"))
+    result = client.requests[1]["messages"][-1]["content"][0]
+    assert result["is_error"] is True and "isn't in this conversation" in result["content"]
+    join(conversation.toolbox, store, kai)
+    client.replies += [
+        response(tool_use("remember_fact", {"person": "Kai", "fact": "Loves soccer."})),
+        response(text("Nice.")),
+    ]
+    list(conversation.reply("Kai loves soccer"))
+    assert [f.text for f in store.list_facts(kai.id)] == ["Loves soccer."]
+
+
+def test_camera_notes_lead_the_message(store: Store) -> None:
+    kai = store.add_person("Kai")
+    store.add_fact(kai.id, "Loves soccer.")
+    client = FakeClient([response(text("Hi Kai!"))])
+    conversation = converse(client, store)
+    list(conversation.reply("look who's here", [camera_note(store, kai, NOW)]))
+    message = client.requests[0]["messages"][-1]["content"]
+    assert message.startswith("[Kai is now in view, recognized by face.")
+    assert "- Loves soccer." in message
+    assert message.endswith("]\nlook who's here")
+    assert "square brackets" in client.requests[0]["system"][0]["text"]

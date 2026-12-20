@@ -2,7 +2,7 @@
 
 import logging
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
@@ -55,6 +55,18 @@ def describe_last_seen(last_seen: datetime, now: datetime) -> str:
     return f"on {last_local.strftime('%B %-d')}"
 
 
+def remembered(
+    name: str, facts: Sequence[str], last_seen: datetime | None, now: datetime
+) -> list[str]:
+    lines = []
+    if last_seen:
+        lines.append(f"You last saw {name} {describe_last_seen(last_seen, now)}.")
+    if facts:
+        lines.append(f"What you remember about {name}:")
+        lines.extend(f"- {fact}" for fact in facts)
+    return lines
+
+
 @dataclass(frozen=True)
 class Context:
     now: datetime
@@ -69,11 +81,7 @@ class Context:
         lines = [f"It is {self.now.astimezone().strftime('%A, %B %-d, %Y at %-I:%M %p')}."]
         if self.person_name:
             lines.append(f"You are talking with {self.person_name}, recognized by face.")
-            if self.last_seen:
-                lines.append(f"You last saw them {describe_last_seen(self.last_seen, self.now)}.")
-            if self.facts:
-                lines.append("What you remember about them:")
-                lines.extend(f"- {fact}" for fact in self.facts)
+            lines.extend(remembered(self.person_name, self.facts, self.last_seen, self.now))
         else:
             lines.append(
                 "The person in front of you is not someone you recognize. Don't guess who "
@@ -85,6 +93,22 @@ class Context:
             )
         lines.extend(self.notes)
         return "\n".join(lines)
+
+
+def remembered_about(store: Store, person: Person, now: datetime) -> list[str]:
+    facts = [fact.text for fact in store.list_facts(person.id, limit=MAX_FACTS)]
+    last = store.last_visit(person.id)
+    return remembered(person.name, facts, last.seen_at if last else None, now)
+
+
+def camera_note(store: Store, person: Person, now: datetime) -> str:
+    """What to tell Claude when the camera recognizes someone partway through a conversation."""
+    lines = [
+        f"{person.name} is now in view, recognized by face. They may be who you've been "
+        "talking with, or they may have just joined.",
+        *remembered_about(store, person, now),
+    ]
+    return "\n".join(lines)
 
 
 def build_context(
@@ -118,7 +142,12 @@ friendly and age-appropriate. Never share what you remember about one person wit
 someone else.
 
 If you don't know something current, like news or scores, say so briefly instead of \
-guessing."""
+guessing.
+
+Text in square brackets at the start of a message comes from your camera, not from the \
+person speaking. More than one person can be in a conversation. You have one microphone and \
+can't tell voices apart, so work out who is speaking from context, and ask if it matters. \
+When someone new joins, welcome them by name in a few words."""
 
 
 def template_greeting(context: Context) -> str:
@@ -157,11 +186,13 @@ class Conversation:
             "cache_control": {"type": "ephemeral"},
         }
 
-    def reply(self, user_text: str) -> Iterator[str]:
+    def reply(self, user_text: str, notes: Sequence[str] = ()) -> Iterator[str]:
         """Speakable sentences answering `user_text`; tools run in between.
 
-        Closing it early (the user cut the robot off) keeps only what was actually said.
+        `notes` from the camera go in front of what was heard. Closing it early (the user cut
+        the robot off) keeps only what was actually said.
         """
+        user_text = "".join(f"[{note}]\n" for note in notes) + user_text
         start = len(self.messages)
         said: list[str] = []
         answer = self._answer(user_text)

@@ -20,7 +20,7 @@ from pi_face_greeter.audio_in import (
     Utterance,
 )
 from pi_face_greeter.audio_out import build_speaker
-from pi_face_greeter.brain import Brain, Context, build_brain, build_context
+from pi_face_greeter.brain import Brain, Context, build_brain, build_context, camera_note
 from pi_face_greeter.camera import Camera, CameraError, open_camera
 from pi_face_greeter.config import AudioInConfig, Config
 from pi_face_greeter.enrollment import Enroller, photo_path
@@ -28,8 +28,8 @@ from pi_face_greeter.events import EventBus
 from pi_face_greeter.fetch import HttpError
 from pi_face_greeter.gcal import Calendar, CalendarError, build_calendar
 from pi_face_greeter.models import ModelError, models_dir
-from pi_face_greeter.store import DB_FILENAME, DuplicateNameError, Person, Store
-from pi_face_greeter.tools import conversation_tools, info_tools, is_owner
+from pi_face_greeter.store import DB_FILENAME, DuplicateNameError, Person, Store, UnknownPersonError
+from pi_face_greeter.tools import Toolbox, conversation_tools, info_tools, is_owner, join
 from pi_face_greeter.vision import (
     EMBEDDING_MODEL_ID,
     Arrived,
@@ -323,9 +323,8 @@ class Orchestrator:
         context = build_context(self.store, person, self.clock(), greeting)
         learn = (lambda name: self.save_stranger(stranger, name)) if stranger else None
         extras = info_tools(self.config.brain, person, self.weather, self.calendar, self.clock)
-        conversation = self.brain.converse(
-            context, conversation_tools(self.store, person.id if person else None, learn, extras)
-        )
+        toolbox = conversation_tools(self.store, person, learn, extras)
+        conversation = self.brain.converse(context, toolbox)
         keyterms = [self.config.brain.assistant_name, *self._names.values()]
         if greeting:
             self.speak([greeting])
@@ -348,13 +347,40 @@ class Orchestrator:
                 logger.info("Told to sleep; greetings are off until the wake word or a tap")
                 return
             self.set_state("thinking")
-            reply = conversation.reply(utterance.text)
+            reply = conversation.reply(utterance.text, self._newcomers(toolbox))
             try:
                 self.speak(reply, heard_at=self.monotonic())
             finally:
                 reply.close()
         if spoke and not called and not self.someone_present() and not conversation.ended:
             self.speak([GOODBYE], interruptible=False)
+
+    def _newcomers(self, toolbox: Toolbox) -> list[str]:
+        """Brings in known people the camera recognized since the last reply.
+
+        Each counts as greeted, so they don't get a separate greeting once this chat ends.
+        """
+        with self._lock:
+            in_view = {self._visible[t] for t in self._decided if self._visible.get(t)}
+        joined = {person.id for person in toolbox.people.values()}
+        notes = []
+        now = self.clock()
+        for person_id in sorted(in_view - joined):
+            try:
+                person = self.store.get_person(person_id)
+            except UnknownPersonError:
+                continue
+            if person.status != "active":
+                continue
+            notes.append(camera_note(self.store, person, now))
+            join(toolbox, self.store, person)
+            for tool in info_tools(
+                self.config.brain, person, self.weather, self.calendar, self.clock
+            ):
+                toolbox.add(tool)
+            self.store.record_visit(person.id, greeted=True, at=now)
+            logger.info("%s joined the conversation", person.name)
+        return notes
 
     def add_line(self, who: str, text: str) -> None:
         self.transcript.append({"who": who, "text": text})

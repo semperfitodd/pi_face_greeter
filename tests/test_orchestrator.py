@@ -457,3 +457,39 @@ def test_tap_while_listening_does_not_queue_another_chat(config: Config, store: 
 )
 def test_wake_phrase_check(heard: str, wakes: bool) -> None:
     assert bool(WAKE_PHRASE.search(heard)) is wakes
+
+
+def test_someone_walking_in_joins_the_chat_instead_of_waiting(config: Config, store: Store) -> None:
+    ava, kai = store.add_person("Ava"), store.add_person("Kai")
+    store.add_fact(kai.id, "Loves soccer.")
+    client_replies = [response(text("Hey Kai, welcome!"))]
+    orchestrator, speaker, listener, _ = build(config, store, client_replies, ["look who's here"])
+    see(orchestrator, ava.id)
+
+    def kai_walks_in() -> None:
+        faces = [TrackedFace(0, BOX, True, ava.id), TrackedFace(1, BOX, True, kai.id)]
+        orchestrator.on_vision(VisionResult(faces, [], (640, 480)))
+
+    listener.on_listen = kai_walks_in
+    orchestrator.handle(TalkRequest())
+    request = orchestrator.brain._client.requests[0]
+    heard = request["messages"][-1]["content"]
+    assert heard.startswith("[Kai is now in view") and "- Loves soccer." in heard
+    assert "Ava" not in heard.split("]")[0], "Ava was already in the chat"
+    assert speaker.said == ["Hey Kai, welcome!"]
+    last = store.last_visit(kai.id)
+    assert last and last.greeted, "no second greeting for Kai after the chat"
+
+
+def test_wake_word_chat_learns_who_it_is_once_their_face_shows(
+    config: Config, store: Store
+) -> None:
+    todd = store.add_person("Todd")
+    orchestrator, _, listener, _ = build(
+        config, store, [response(text("Oh hi Todd!"))], ["it's me"]
+    )
+    listener.on_listen = lambda: see(orchestrator, todd.id)
+    orchestrator.handle(TalkRequest())
+    heard = orchestrator.brain._client.requests[0]["messages"][-1]["content"]
+    assert heard.startswith("[Todd is now in view")
+    assert "remember_fact" in [t["name"] for t in orchestrator.brain._client.requests[0]["tools"]]
