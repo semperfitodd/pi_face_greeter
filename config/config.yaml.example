@@ -58,6 +58,7 @@ office:
   address: null            # street, city, state, zip_code; set on the admin page's Owner tab
   latitude: null           # weather is off until the office is located
   longitude: null
+  precision: null          # address, street, or area: how closely the map matched
 
 weather:
   units: fahrenheit        # fahrenheit | celsius

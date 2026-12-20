@@ -18,6 +18,7 @@ from pi_face_greeter.config import (
     read_yaml,
     settings_path,
 )
+from pi_face_greeter.geocode import Place
 from pi_face_greeter.models import VOICES, models_dir
 
 CLAUDE_MODELS = ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5")
@@ -224,13 +225,12 @@ class SettingsFile:
         self._save(overrides)
         return self.describe()
 
-    def set_office(
-        self, address: StreetAddress | None, latitude: float | None, longitude: float | None
-    ) -> None:
+    def set_office(self, address: StreetAddress | None, place: Place | None) -> None:
         office = {
             "address": address.model_dump() if address else None,
-            "latitude": latitude,
-            "longitude": longitude,
+            "latitude": place.latitude if place else None,
+            "longitude": place.longitude if place else None,
+            "precision": place.precision if place else None,
         }
         self._save(merge(self.saved(), {"office": office}))
 

@@ -4,6 +4,7 @@ import pytest
 import yaml
 
 from pi_face_greeter.config import StreetAddress, load_config
+from pi_face_greeter.geocode import Place
 from pi_face_greeter.settings import SettingsError, SettingsFile
 
 
@@ -48,8 +49,8 @@ def test_bad_changes_are_refused_and_nothing_is_written(root: Path) -> None:
 def test_office_location_is_saved_and_cleared(root: Path) -> None:
     settings = SettingsFile(load_config(root))
     address = StreetAddress(street="1 Main St", city="Springfield", state="IL", zip_code="62701")
-    settings.set_office(address, 38.9, -77.0)
+    settings.set_office(address, Place(38.9, -77.0, "street"))
     assert settings.effective().office.located and settings.describe()["restart_needed"]
     assert load_config(root).office.address == address
-    settings.set_office(None, None, None)
+    settings.set_office(None, None)
     assert not settings.effective().office.located

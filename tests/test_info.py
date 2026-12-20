@@ -91,8 +91,7 @@ def test_locating_an_address_field_by_field() -> None:
         asked.append(params)
         return [{"lat": "39.80171", "lon": "-89.64371"}]
 
-    place = locate(ADDRESS, fetch)
-    assert (place.latitude, place.longitude) == (39.8017, -89.6437)
+    assert locate(ADDRESS, fetch) == Place(39.8017, -89.6437, "address")
     assert asked == [
         {
             "street": "1 Main St",
@@ -105,16 +104,27 @@ def test_locating_an_address_field_by_field() -> None:
     ]
 
 
-def test_locating_falls_back_to_the_whole_address() -> None:
-    asked: list[dict[str, str]] = []
-
+@pytest.mark.parametrize(
+    ("known", "precision"),
+    [
+        ({"street": "Main St", "city": "Springfield", "state": "IL"}, "street"),
+        ({"city": "Springfield", "state": "IL", "postalcode": "62701"}, "area"),
+        ({"postalcode": "62701", "state": "IL"}, "area"),
+        ({"q": "1 Main St, Springfield, IL 62701"}, "address"),
+    ],
+)
+def test_a_house_missing_from_the_map_falls_back_to_its_street_or_town(
+    known: dict[str, str], precision: str
+) -> None:
     def fetch(url: str, params: dict[str, str]) -> Any:
-        asked.append(params)
-        return [{"lat": "1", "lon": "2"}] if "q" in params else []
+        search = {k: v for k, v in params.items() if k not in ("format", "limit")}
+        return [{"lat": "1", "lon": "2"}] if search == known else []
 
-    assert locate(ADDRESS, fetch) == Place(1.0, 2.0)
-    assert asked[-1]["q"] == "1 Main St, Springfield, IL 62701"
-    with pytest.raises(AddressNotFoundError):
+    assert locate(ADDRESS, fetch) == Place(1.0, 2.0, precision)  # type: ignore[arg-type]
+
+
+def test_an_unknown_town_is_reported() -> None:
+    with pytest.raises(AddressNotFoundError, match="Springfield, IL"):
         locate(ADDRESS, lambda *_: [])
 
 

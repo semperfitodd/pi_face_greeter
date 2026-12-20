@@ -360,9 +360,7 @@ def create_app(services: Services) -> FastAPI:
                 raise HTTPException(422, f"Couldn't find that address. {exc}") from exc
             except HttpError as exc:
                 raise HTTPException(502, f"The address lookup failed: {exc}") from exc
-        settings_file.set_office(
-            address, place.latitude if place else None, place.longitude if place else None
-        )
+        settings_file.set_office(address, place)
         return owner_json()
 
     @app.post("/api/restart", status_code=202, dependencies=[Admin])

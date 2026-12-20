@@ -126,6 +126,8 @@ class OfficeConfig(Section):
     """Set from the admin page, which also looks up its coordinates for the weather."""
     latitude: float | None = Field(None, ge=-90, le=90)
     longitude: float | None = Field(None, ge=-180, le=180)
+    precision: Literal["address", "street", "area"] | None = None
+    """How closely the map matched: the house, its street, or just the town and ZIP."""
 
     @property
     def located(self) -> bool:

@@ -561,9 +561,15 @@ function renderOffice(office) {
   const status = $("office-status");
   status.classList.toggle("ok", Boolean(office.latitude != null));
   status.innerHTML = '<svg class="icon"><use href="#i-pin"/></svg><span></span>';
+  const town = office.address ? `${office.address.city}, ${office.address.state}` : "";
+  const found = {
+    address: "Found your address on the map. Used for local weather.",
+    street: "Your house isn't on the map yet, so she uses your street. Same weather.",
+    area: `Your street isn't on the map yet, so she uses ${town}. Close enough for weather.`,
+  };
   status.querySelector("span").textContent =
     office.latitude != null
-      ? `Found on the map at ${office.latitude}, ${office.longitude}. Used for local weather.`
+      ? found[office.precision] ?? found.address
       : "Not set. Add it so she knows where the office is and can check the weather.";
 }
 
