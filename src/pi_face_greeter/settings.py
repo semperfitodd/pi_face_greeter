@@ -35,14 +35,6 @@ class Setting:
 SETTINGS = (
     Setting("brain.assistant_name", "Personality", "Name", "What she calls herself.", "text"),
     Setting(
-        "brain.owner_name",
-        "Personality",
-        "Owner",
-        "Whose office this is. Only the owner can ask about the calendar.",
-        "text",
-        optional=True,
-    ),
-    Setting(
         "brain.model",
         "Personality",
         "Claude model",
@@ -135,28 +127,6 @@ SETTINGS = (
         0.7,
         0.01,
     ),
-    Setting(
-        "weather.latitude",
-        "Weather",
-        "Latitude",
-        "For local weather, e.g. 38.9.",
-        "number",
-        -90,
-        90,
-        0.0001,
-        optional=True,
-    ),
-    Setting(
-        "weather.longitude",
-        "Weather",
-        "Longitude",
-        "For local weather, e.g. -77.0.",
-        "number",
-        -180,
-        180,
-        0.0001,
-        optional=True,
-    ),
     Setting("weather.units", "Weather", "Units", "Temperature units.", "choice"),
 )
 BY_KEY = {setting.key: setting for setting in SETTINGS}
@@ -226,9 +196,7 @@ class SettingsFile:
             "settings": [asdict(setting) for setting in SETTINGS],
             "values": {s.key: lookup(effective, s.key) for s in SETTINGS},
             "choices": choices(self.running),
-            "restart_needed": any(
-                lookup(effective, s.key) != lookup(running, s.key) for s in SETTINGS
-            ),
+            "restart_needed": effective != running,
         }
 
     def update(self, changes: dict[str, Any]) -> dict[str, Any]:
@@ -246,7 +214,16 @@ class SettingsFile:
             if setting.kind == "choice" and value not in options[key]:
                 raise SettingsError(f"{setting.label} must be one of {', '.join(options[key])}")
             overrides = merge(overrides, nested(key, value))
+        self._save(overrides)
+        return self.describe()
+
+    def set_office(
+        self, address: str | None, latitude: float | None, longitude: float | None
+    ) -> None:
+        office = {"address": address, "latitude": latitude, "longitude": longitude}
+        self._save(merge(self.saved(), {"office": office}))
+
+    def _save(self, overrides: dict[str, Any]) -> None:
         self._build(merge(self._base, overrides))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(yaml.safe_dump(overrides, sort_keys=True), encoding="utf-8")
-        return self.describe()

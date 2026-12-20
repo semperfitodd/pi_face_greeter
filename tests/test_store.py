@@ -239,3 +239,13 @@ def test_concurrent_writers(store: Store) -> None:
     for thread in threads:
         thread.join()
     assert len(store.list_facts(person.id)) == 80
+
+
+def test_there_is_only_ever_one_owner(store: Store) -> None:
+    todd, ava = store.add_person("Todd", status="pending"), store.add_person("Ava")
+    assert store.owner() is None
+    owner = store.set_owner(todd.id)
+    assert owner and owner.name == "Todd" and owner.owner and owner.status == "active"
+    store.set_owner(ava.id)
+    assert store.owner() == store.get_person(ava.id) and not store.get_person(todd.id).owner
+    assert store.set_owner(None) is None and store.owner() is None

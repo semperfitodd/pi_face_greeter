@@ -43,7 +43,6 @@ wake:
 
 brain:
   assistant_name: Freyja
-  owner_name: null         # whose office this is, e.g. Todd
   model: claude-haiku-5-5
   effort: low              # low | medium | high | xhigh | max
   max_tokens: 1024
@@ -55,13 +54,16 @@ greeter:
   cooldown_seconds: 1800   # after a greeting, only wave at the same person for this long
   presence_grace_seconds: 8.0
 
+office:
+  address: null            # set on the admin page's Owner tab, which also finds the coordinates
+  latitude: null           # weather is off until the office is located
+  longitude: null
+
 weather:
-  latitude: null           # e.g. 38.9; weather is off until both are set
-  longitude: null          # e.g. -77.0
   units: fahrenheit        # fahrenheit | celsius
 
 calendar:
-  calendar_id: primary     # only spoken to brain.owner_name; sign in with `pgf calendar-auth`
+  calendar_id: primary     # only while the camera recognizes the owner; sign in with `pgf calendar-auth`
   auth_port: 8765          # loopback port for the one-time Google sign-in
 
 web:

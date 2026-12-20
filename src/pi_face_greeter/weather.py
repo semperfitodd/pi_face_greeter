@@ -4,7 +4,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from pi_face_greeter.config import WeatherConfig
+from pi_face_greeter.config import Config, OfficeConfig, WeatherConfig
 from pi_face_greeter.fetch import request_json
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
@@ -53,10 +53,12 @@ class Weather:
     def __init__(
         self,
         config: WeatherConfig,
+        office: OfficeConfig,
         fetch: Fetch = lambda url, params: request_json(url, params=params),
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.config = config
+        self.office = office
         self._fetch = fetch
         self._monotonic = monotonic
         self._cached: tuple[float, Any] | None = None
@@ -69,8 +71,8 @@ class Weather:
         data = self._fetch(
             FORECAST_URL,
             {
-                "latitude": str(self.config.latitude),
-                "longitude": str(self.config.longitude),
+                "latitude": str(self.office.latitude),
+                "longitude": str(self.office.longitude),
                 "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m",
                 "daily": "weather_code,temperature_2m_max,temperature_2m_min,"
                 "precipitation_probability_max,wind_speed_10m_max",
@@ -107,5 +109,6 @@ class Weather:
         )
 
 
-def build_weather(config: WeatherConfig) -> Weather | None:
-    return Weather(config) if config.enabled else None
+def build_weather(config: Config) -> Weather | None:
+    """Weather for the office, once its address has been located."""
+    return Weather(config.weather, config.office) if config.office.located else None

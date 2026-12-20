@@ -78,7 +78,6 @@ class WakeConfig(Section):
 
 class BrainConfig(Section):
     assistant_name: str = Field("Freyja", min_length=1)
-    owner_name: str | None = None
     model: str = "claude-haiku-5-5"
     effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
     max_tokens: int = Field(1024, ge=64)
@@ -101,14 +100,19 @@ class LoggingConfig(Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
 
-class WeatherConfig(Section):
+class OfficeConfig(Section):
+    address: str | None = None
+    """Set from the admin page, which also looks up its coordinates for the weather."""
     latitude: float | None = Field(None, ge=-90, le=90)
     longitude: float | None = Field(None, ge=-180, le=180)
-    units: Literal["fahrenheit", "celsius"] = "fahrenheit"
 
     @property
-    def enabled(self) -> bool:
+    def located(self) -> bool:
         return self.latitude is not None and self.longitude is not None
+
+
+class WeatherConfig(Section):
+    units: Literal["fahrenheit", "celsius"] = "fahrenheit"
 
 
 class CalendarConfig(Section):
@@ -137,6 +141,7 @@ class Config(Section):
     wake: WakeConfig = WakeConfig()
     brain: BrainConfig = BrainConfig()
     greeter: GreeterConfig = GreeterConfig()
+    office: OfficeConfig = OfficeConfig()
     weather: WeatherConfig = WeatherConfig()
     calendar: CalendarConfig = CalendarConfig()
     web: WebConfig = WebConfig()

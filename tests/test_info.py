@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from pi_face_greeter.config import BrainConfig, CalendarConfig, WeatherConfig, load_config
+from pi_face_greeter.config import CalendarConfig, OfficeConfig, WeatherConfig, load_config
 from pi_face_greeter.gcal import (
     TOKEN_URL,
     Calendar,
@@ -19,9 +19,10 @@ from pi_face_greeter.gcal import (
     pkce_pair,
     set_env_value,
 )
+from pi_face_greeter.geocode import AddressNotFoundError, locate
 from pi_face_greeter.orchestrator import greeting_notes
 from pi_face_greeter.store import Person
-from pi_face_greeter.tools import Toolbox, info_tools
+from pi_face_greeter.tools import Toolbox, owner_tools, public_tools
 from pi_face_greeter.weather import Weather, build_weather
 
 NOW = datetime(2026, 12, 7, 14, 0, tzinfo=UTC)
@@ -42,8 +43,11 @@ FORECAST = {
 }
 
 
-def person(name: str) -> Person:
-    return Person(1, name, "active", None, None, NOW)
+OFFICE = OfficeConfig(address="1 Main St", latitude=1, longitude=2)
+
+
+def person(name: str, owner: bool = False) -> Person:
+    return Person(1, name, "active", None, None, NOW, owner)
 
 
 def test_weather_reports_and_caches() -> None:
@@ -54,7 +58,9 @@ def test_weather_reports_and_caches() -> None:
         calls.append(params)
         return FORECAST
 
-    weather = Weather(WeatherConfig(latitude=38.9, longitude=-77.0), fetch, lambda: clock[0])
+    weather = Weather(
+        WeatherConfig(), OfficeConfig(latitude=38.9, longitude=-77.0), fetch, lambda: clock[0]
+    )
     assert weather.report("now") == "Now: clear, 62°F (feels like 56°F), wind 17 mph."
     assert weather.report("today").startswith("Today: light rain, high 64°F, low 36°F, 99%")
     assert "Tomorrow: overcast" in weather.report("tomorrow")
@@ -64,9 +70,25 @@ def test_weather_reports_and_caches() -> None:
     assert len(calls) == 2
 
 
-def test_weather_off_without_location() -> None:
-    assert build_weather(WeatherConfig()) is None
-    assert build_weather(WeatherConfig(latitude=1, longitude=2)) is not None
+def test_weather_is_for_the_office_once_its_address_is_located(tmp_path: Path) -> None:
+    config = load_config(tmp_path)
+    assert build_weather(config) is None
+    weather = build_weather(config.model_copy(update={"office": OFFICE}))
+    assert weather is not None and weather.office == OFFICE
+
+
+def test_locating_an_address() -> None:
+    asked: list[dict[str, str]] = []
+
+    def fetch(url: str, params: dict[str, str]) -> Any:
+        asked.append(params)
+        return [{"lat": "38.89767", "lon": "-77.03655", "display_name": "..."}] if asked else []
+
+    place = locate("1600 Pennsylvania Ave, Washington DC", fetch)
+    assert (place.latitude, place.longitude) == (38.8977, -77.0366)
+    assert asked[0]["q"] == "1600 Pennsylvania Ave, Washington DC"
+    with pytest.raises(AddressNotFoundError):
+        locate("nowhere at all", lambda *_: [])
 
 
 class FakeGoogle:
@@ -138,24 +160,18 @@ def test_pkce_pair() -> None:
     assert len(verifier) >= 43 and "=" not in challenge
 
 
-def test_calendar_tool_only_for_owner() -> None:
+def test_calendar_is_an_owner_connector_and_weather_is_for_everyone() -> None:
     calendar = Calendar(CalendarConfig(), "i", "s", "r", FakeGoogle([]))
-    weather = Weather(WeatherConfig(latitude=1, longitude=2), lambda *_: FORECAST)
-    config = BrainConfig(owner_name="Todd")
-
-    def names(who: Person | None, cfg: BrainConfig = config) -> list[str]:
-        return [t.name for t in info_tools(cfg, who, weather, calendar, lambda: NOW)]
-
-    assert names(person("todd")) == ["get_weather", "get_calendar"]
-    assert names(person("Ava")) == ["get_weather"]
-    assert names(None) == ["get_weather"]
-    assert names(person("Todd"), BrainConfig()) == ["get_weather"]
+    weather = Weather(WeatherConfig(), OFFICE, lambda *_: FORECAST)
+    assert [t.name for t in public_tools(weather)] == ["get_weather"]
+    assert [t.name for t in owner_tools(calendar, lambda: NOW)] == ["get_calendar"]
+    assert public_tools(None) == [] and owner_tools(None, lambda: NOW) == []
 
 
 def test_info_tools_validate_choices() -> None:
-    weather = Weather(WeatherConfig(latitude=1, longitude=2), lambda *_: FORECAST)
+    weather = Weather(WeatherConfig(), OFFICE, lambda *_: FORECAST)
     toolbox = Toolbox()
-    for tool in info_tools(BrainConfig(), None, weather, None, lambda: NOW):
+    for tool in public_tools(weather):
         toolbox.add(tool)
     assert toolbox.run("get_weather", {"when": "Today"})[1] is False
     content, is_error = toolbox.run("get_weather", {"when": "next week"})
@@ -163,10 +179,10 @@ def test_info_tools_validate_choices() -> None:
 
 
 def test_owner_morning_note(tmp_path: Path) -> None:
-    config = load_config(tmp_path).model_copy(update={"brain": BrainConfig(owner_name="Todd")})
+    config = load_config(tmp_path)
     google = FakeGoogle([event("Sync with Sam", NOW + timedelta(hours=1))])
     calendar = Calendar(CalendarConfig(), "i", "s", "r", google)
-    todd = person("Todd")
+    todd = person("Todd", owner=True)
     [note] = greeting_notes(config, todd, NOW - timedelta(days=1), NOW, calendar)
     assert "Sync with Sam" in note
     assert greeting_notes(config, todd, NOW - timedelta(minutes=40), NOW, calendar) == ()

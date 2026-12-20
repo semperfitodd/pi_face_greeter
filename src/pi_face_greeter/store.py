@@ -54,6 +54,10 @@ MIGRATIONS: tuple[str, ...] = (
     ) STRICT;
     CREATE INDEX visits_person_seen ON visits (person_id, seen_at);
     """,
+    """
+    ALTER TABLE people ADD COLUMN owner INTEGER NOT NULL DEFAULT 0 CHECK (owner IN (0, 1));
+    CREATE UNIQUE INDEX people_one_owner ON people (owner) WHERE owner = 1;
+    """,
 )
 
 
@@ -77,6 +81,8 @@ class Person:
     greeting: str | None
     cooldown_seconds: int | None
     created_at: datetime
+    owner: bool = False
+    """Whose office this is. Only their recognized face unlocks their private connectors."""
 
 
 @dataclass(frozen=True)
@@ -133,6 +139,7 @@ def _person(row: sqlite3.Row) -> Person:
         greeting=row["greeting"],
         cooldown_seconds=row["cooldown_seconds"],
         created_at=_from_text(row["created_at"]),
+        owner=bool(row["owner"]),
     )
 
 
@@ -263,6 +270,23 @@ class Store:
             if cursor.rowcount == 0:
                 raise UnknownPersonError(f"no person with id {person_id}")
         return self.get_person(person_id)
+
+    def owner(self) -> Person | None:
+        with self._lock:
+            row = self._db.execute("SELECT * FROM people WHERE owner = 1").fetchone()
+        return _person(row) if row else None
+
+    def set_owner(self, person_id: int | None) -> Person | None:
+        """Makes this person the owner, or nobody when None; there is only ever one."""
+        if person_id is not None:
+            self.get_person(person_id)
+        with self._transaction() as db:
+            db.execute("UPDATE people SET owner = 0 WHERE owner = 1")
+            if person_id is not None:
+                db.execute(
+                    "UPDATE people SET owner = 1, status = 'active' WHERE id = ?", (person_id,)
+                )
+        return self.owner()
 
     def delete_person(self, person_id: int) -> None:
         with self._transaction() as db:

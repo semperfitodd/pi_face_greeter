@@ -76,9 +76,15 @@ class Context:
     greeting: str | None = None
     """What was already said aloud when they walked in."""
     notes: tuple[str, ...] = ()
+    owner: str | None = None
+    office: str | None = None
 
     def describe(self) -> str:
         lines = [f"It is {self.now.astimezone().strftime('%A, %B %-d, %Y at %-I:%M %p')}."]
+        if self.owner:
+            lines.append(f"This is {self.owner}'s office; {self.owner} is your owner.")
+        if self.office:
+            lines.append(f"The office is at {self.office}.")
         if self.person_name:
             lines.append(f"You are talking with {self.person_name}, recognized by face.")
             lines.extend(remembered(self.person_name, self.facts, self.last_seen, self.now))
@@ -117,17 +123,28 @@ def build_context(
     now: datetime,
     greeting: str | None = None,
     notes: tuple[str, ...] = (),
+    office: str | None = None,
 ) -> Context:
+    owner = store.owner()
+    context = Context(
+        now,
+        None,
+        greeting=greeting,
+        notes=notes,
+        owner=owner.name if owner else None,
+        office=office,
+    )
     if person is None:
-        return Context(now, None, greeting=greeting, notes=notes)
+        return context
     facts = tuple(fact.text for fact in store.list_facts(person.id, limit=MAX_FACTS))
     last = store.last_visit(person.id)
-    return Context(now, person.name, facts, last.seen_at if last else None, greeting, notes)
+    return replace(
+        context, person_name=person.name, facts=facts, last_seen=last.seen_at if last else None
+    )
 
 
 def system_prompt(config: BrainConfig) -> str:
-    home = f"{config.owner_name}'s office" if config.owner_name else "a home office"
-    return f"""You are {config.assistant_name}, a friendly robot face on a screen in {home}. \
+    return f"""You are {config.assistant_name}, a friendly robot face on a screen in an office. \
 A camera recognizes the people who walk in, and you talk with them out loud.
 
 Everything you write is spoken by a text-to-speech voice, so:
@@ -147,7 +164,12 @@ guessing.
 Text in square brackets at the start of a message comes from your camera, not from the \
 person speaking. More than one person can be in a conversation. You have one microphone and \
 can't tell voices apart, so work out who is speaking from context, and ask if it matters. \
-When someone new joins, welcome them by name in a few words."""
+When someone new joins, welcome them by name in a few words.
+
+The owner's private tools, like their calendar, are only given to you while the camera \
+recognizes the owner's face. If someone asks about the owner's schedule or other private \
+matters and you don't have the tool, say you can only share that with the owner, in person. \
+Even when you have it, only share the owner's private details when the owner asks."""
 
 
 def template_greeting(context: Context) -> str:

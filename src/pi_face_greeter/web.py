@@ -26,6 +26,8 @@ from pi_face_greeter.camera import Camera, CameraError, encode_jpeg
 from pi_face_greeter.config import Config, WebConfig
 from pi_face_greeter.enrollment import Enroller, photo_path
 from pi_face_greeter.events import EventBus
+from pi_face_greeter.fetch import HttpError
+from pi_face_greeter.geocode import AddressNotFoundError, Place, locate
 from pi_face_greeter.settings import SettingsError, SettingsFile
 from pi_face_greeter.store import DuplicateNameError, Person, Store, UnknownPersonError
 from pi_face_greeter.system import SystemMonitor, recent_logs, restart_service
@@ -99,6 +101,7 @@ class Services:
     on_talk: Callable[[], None] | None = None
     on_people_changed: Callable[[], None] = field(default=lambda: None)
     volume: Volume | None = None
+    locate: Callable[[str], Place] = locate
 
 
 class VolumeLevel(BaseModel):
@@ -107,6 +110,16 @@ class VolumeLevel(BaseModel):
 
 class SettingsChange(BaseModel):
     changes: dict[str, str | float | bool | None]
+
+
+class OwnerChoice(BaseModel):
+    person_id: int | None
+    """None means nobody owns the office."""
+
+
+class OfficeAddress(BaseModel):
+    address: str = Field(max_length=200)
+    """An empty address clears the office location."""
 
 
 class Login(BaseModel):
@@ -135,6 +148,7 @@ def person_json(store: Store, data_path: Path, person: Person) -> dict[str, Any]
         "id": person.id,
         "name": person.name,
         "status": person.status,
+        "owner": person.owner,
         "greeting": person.greeting,
         "samples": store.count_embeddings(person.id, EMBEDDING_MODEL_ID),
         "facts": len(store.list_facts(person.id)),
@@ -266,14 +280,14 @@ def create_app(services: Services) -> FastAPI:
         config, secrets = services.config, services.config.secrets
         return {
             "assistant": config.brain.assistant_name,
-            "owner": config.brain.owner_name,
+            "owner": owner.name if (owner := store.owner()) else None,
             "claude_model": config.brain.model,
             "claude_key": secrets.anthropic_api_key is not None,
             "voice": config.audio_out.voice,
             "speech_model": config.audio_in.stt_model,
             "wake_word": config.wake.model,
             "wake_threshold": config.wake.threshold,
-            "weather": config.weather.latitude is not None and config.weather.longitude is not None,
+            "weather": config.office.located,
             "calendar": secrets.google_refresh_token is not None,
             "camera": services.camera is not None,
         }
@@ -293,6 +307,64 @@ def create_app(services: Services) -> FastAPI:
             return settings_file.update(body.changes)
         except SettingsError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    def owner_json() -> dict[str, Any]:
+        owner = store.owner()
+        office = settings_file.effective().office
+        secrets = services.config.secrets
+        return {
+            "person": person_json(store, data_path, owner) if owner else None,
+            "office": office.model_dump(),
+            "connectors": [
+                {
+                    "id": "weather",
+                    "name": "Weather",
+                    "connected": office.located,
+                    "private": False,
+                    "detail": "Forecasts for the office address. Anyone can ask."
+                    if office.located
+                    else "Add the office address to turn it on.",
+                },
+                {
+                    "id": "calendar",
+                    "name": "Google Calendar",
+                    "connected": secrets.google_refresh_token is not None,
+                    "private": True,
+                    "detail": "Read-only. Only while the camera recognizes the owner."
+                    if secrets.google_refresh_token
+                    else "Not signed in. Run pgf calendar-auth on the Pi to connect it.",
+                },
+            ],
+            "restart_needed": settings_file.describe()["restart_needed"],
+        }
+
+    @app.get("/api/owner", dependencies=[Admin])
+    def owner() -> dict[str, Any]:
+        return owner_json()
+
+    @app.put("/api/owner", dependencies=[Admin])
+    def choose_owner(body: OwnerChoice) -> dict[str, Any]:
+        if body.person_id is not None:
+            person_or_404(body.person_id)
+        store.set_owner(body.person_id)
+        services.on_people_changed()
+        return owner_json()
+
+    @app.put("/api/owner/office", dependencies=[Admin])
+    def set_office(body: OfficeAddress) -> dict[str, Any]:
+        address = " ".join(body.address.split()) or None
+        place = None
+        if address:
+            try:
+                place = services.locate(address)
+            except AddressNotFoundError as exc:
+                raise HTTPException(422, f"Couldn't find that address. {exc}") from exc
+            except HttpError as exc:
+                raise HTTPException(502, f"The address lookup failed: {exc}") from exc
+        settings_file.set_office(
+            address, place.latitude if place else None, place.longitude if place else None
+        )
+        return owner_json()
 
     @app.post("/api/restart", status_code=202, dependencies=[Admin])
     def restart() -> None:

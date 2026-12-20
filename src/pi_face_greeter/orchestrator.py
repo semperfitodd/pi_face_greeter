@@ -29,7 +29,7 @@ from pi_face_greeter.fetch import HttpError
 from pi_face_greeter.gcal import Calendar, CalendarError, build_calendar
 from pi_face_greeter.models import ModelError, models_dir
 from pi_face_greeter.store import DB_FILENAME, DuplicateNameError, Person, Store, UnknownPersonError
-from pi_face_greeter.tools import Toolbox, conversation_tools, info_tools, is_owner, join
+from pi_face_greeter.tools import Toolbox, conversation_tools, join, owner_tools, public_tools
 from pi_face_greeter.vision import (
     EMBEDDING_MODEL_ID,
     Arrived,
@@ -67,7 +67,7 @@ def greeting_notes(
 ) -> tuple[str, ...]:
     """The owner's first greeting of the day may mention their next meeting."""
     first_today = last_greeted is None or last_greeted.astimezone().date() < now.astimezone().date()
-    if not (calendar and first_today and is_owner(config.brain, person)):
+    if not (calendar and first_today and person.owner):
         return ()
     try:
         event = calendar.next_event(now)
@@ -274,7 +274,7 @@ class Orchestrator:
             self.config, person, last.seen_at if last else None, now, self.calendar
         )
         greeting = person.greeting or self.brain.greeting(
-            build_context(self.store, person, now, notes=notes)
+            build_context(self.store, person, now, notes=notes, office=self.office)
         )
         self.store.record_visit(person.id, greeted=True, at=now)
         self.converse(person, None, greeting)
@@ -320,10 +320,9 @@ class Orchestrator:
         self, person: Person | None, stranger: Arrived | None, greeting: str | None, called: bool
     ) -> None:
         self.transcript.clear()
-        context = build_context(self.store, person, self.clock(), greeting)
+        context = build_context(self.store, person, self.clock(), greeting, office=self.office)
         learn = (lambda name: self.save_stranger(stranger, name)) if stranger else None
-        extras = info_tools(self.config.brain, person, self.weather, self.calendar, self.clock)
-        toolbox = conversation_tools(self.store, person, learn, extras)
+        toolbox = conversation_tools(self.store, person, learn, public_tools(self.weather))
         conversation = self.brain.converse(context, toolbox)
         keyterms = [self.config.brain.assistant_name, *self._names.values()]
         if greeting:
@@ -347,7 +346,9 @@ class Orchestrator:
                 logger.info("Told to sleep; greetings are off until the wake word or a tap")
                 return
             self.set_state("thinking")
-            reply = conversation.reply(utterance.text, self._newcomers(toolbox))
+            in_view = self._in_view()
+            self._unlock_for_owner(toolbox, in_view)
+            reply = conversation.reply(utterance.text, self._newcomers(toolbox, in_view))
             try:
                 self.speak(reply, heard_at=self.monotonic())
             finally:
@@ -355,13 +356,33 @@ class Orchestrator:
         if spoke and not called and not self.someone_present() and not conversation.ended:
             self.speak([GOODBYE], interruptible=False)
 
-    def _newcomers(self, toolbox: Toolbox) -> list[str]:
+    @property
+    def office(self) -> str | None:
+        return self.config.office.address
+
+    def _in_view(self) -> set[int]:
+        """Ids of the people the camera recognizes right now."""
+        with self._lock:
+            return {self._visible[t] for t in self._decided if self._visible.get(t)}
+
+    def _unlock_for_owner(self, toolbox: Toolbox, in_view: set[int]) -> None:
+        """The owner's connectors are there only while the camera recognizes the owner's face.
+
+        Saying a name never unlocks them, and they go away as soon as the owner leaves view.
+        """
+        owner = self.store.owner()
+        present = owner is not None and owner.id in in_view
+        for tool in owner_tools(self.calendar, self.clock):
+            if present:
+                toolbox.add(tool)
+            else:
+                toolbox.tools.pop(tool.name, None)
+
+    def _newcomers(self, toolbox: Toolbox, in_view: set[int]) -> list[str]:
         """Brings in known people the camera recognized since the last reply.
 
         Each counts as greeted, so they don't get a separate greeting once this chat ends.
         """
-        with self._lock:
-            in_view = {self._visible[t] for t in self._decided if self._visible.get(t)}
         joined = {person.id for person in toolbox.people.values()}
         notes = []
         now = self.clock()
@@ -374,10 +395,6 @@ class Orchestrator:
                 continue
             notes.append(camera_note(self.store, person, now))
             join(toolbox, self.store, person)
-            for tool in info_tools(
-                self.config.brain, person, self.weather, self.calendar, self.clock
-            ):
-                toolbox.add(tool)
             self.store.record_visit(person.id, greeted=True, at=now)
             logger.info("%s joined the conversation", person.name)
         return notes
@@ -518,7 +535,7 @@ async def run_robot(config: Config) -> None:
             listener=MicListener(recognizer, microphone, config.audio_in, bus),
             microphone=microphone,
             busy=lambda: bool(enroller.status and enroller.status.running),
-            weather=build_weather(config.weather),
+            weather=build_weather(config),
             calendar=build_calendar(config),
         )
         if config.wake.model:

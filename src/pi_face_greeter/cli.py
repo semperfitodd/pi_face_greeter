@@ -35,7 +35,7 @@ from pi_face_greeter.gcal import (
 from pi_face_greeter.models import ModelError, ensure_model, models_dir, required_models
 from pi_face_greeter.orchestrator import greeting_notes, run_robot
 from pi_face_greeter.store import DB_FILENAME, Store, StoreError
-from pi_face_greeter.tools import conversation_tools, info_tools
+from pi_face_greeter.tools import conversation_tools, owner_tools, public_tools
 from pi_face_greeter.vision import (
     EMBEDDING_MODEL_ID,
     Arrived,
@@ -204,7 +204,21 @@ def _list_people(_: argparse.Namespace, config: Config) -> int:
             samples = store.count_embeddings(person.id, EMBEDDING_MODEL_ID)
             last = store.last_visit(person.id)
             seen = last.seen_at.astimezone().strftime("%Y-%m-%d %H:%M") if last else "never"
-            print(f"{person.name:<20} {person.status:<8} {samples:>3} samples  last seen {seen}")
+            role = "owner" if person.owner else person.status
+            print(f"{person.name:<20} {role:<8} {samples:>3} samples  last seen {seen}")
+    return 0
+
+
+def _owner(args: argparse.Namespace, config: Config) -> int:
+    with open_store(config) as store:
+        person = store.find_person(args.name)
+        if person is None:
+            print(
+                f"Nobody named {args.name!r}. Enroll them first: pgf enroll NAME", file=sys.stderr
+            )
+            return 1
+        store.set_owner(person.id)
+    print(f"{person.name} is now the owner.")
     return 0
 
 
@@ -299,16 +313,19 @@ def _chat(args: argparse.Namespace, config: Config) -> int:
             print(f"No one named {args.as_name}. See: pgf people", file=sys.stderr)
             return 1
         now = datetime.now(UTC)
-        weather, calendar = build_weather(config.weather), build_calendar(config)
+        weather, calendar = build_weather(config), build_calendar(config)
+        office = config.office.address
         notes: tuple[str, ...] = ()
         if person:
             last = store.last_visit(person.id, greeted_only=True)
             notes = greeting_notes(config, person, last.seen_at if last else None, now, calendar)
-        greeting = brain.greeting(build_context(store, person, now, notes=notes))
+        greeting = brain.greeting(build_context(store, person, now, notes=notes, office=office))
         print(f"{config.brain.assistant_name}: {greeting}")
-        extras = info_tools(config.brain, person, weather, calendar, lambda: datetime.now(UTC))
+        extras = public_tools(weather)
+        if person and person.owner:
+            extras += owner_tools(calendar, lambda: datetime.now(UTC))
         conversation = brain.converse(
-            build_context(store, person, now, greeting, notes),
+            build_context(store, person, now, greeting, notes, office),
             conversation_tools(store, person, extras=extras),
         )
         if person:
@@ -356,10 +373,10 @@ def _test_wake(args: argparse.Namespace, config: Config) -> int:
 def _test_info(_: argparse.Namespace, config: Config) -> int:
     """Print what the weather and calendar tools would tell Claude."""
     now = datetime.now(UTC)
-    weather, calendar = build_weather(config.weather), build_calendar(config)
+    weather, calendar = build_weather(config), build_calendar(config)
     status = 0
     if weather is None:
-        print("Weather: off (set weather.latitude and weather.longitude in config/config.yaml)")
+        print("Weather: off (set the office address on the admin page's Owner tab)")
     for when in WHEN if weather else ():
         try:
             print(weather.report(when))
@@ -467,6 +484,10 @@ def build_parser() -> argparse.ArgumentParser:
     chat.set_defaults(handler=_chat)
 
     commands.add_parser("people", help="list enrolled people").set_defaults(handler=_list_people)
+
+    owner = commands.add_parser("owner", help="make someone the owner of the office")
+    owner.add_argument("name")
+    owner.set_defaults(handler=_owner)
 
     forget = commands.add_parser("forget", help="delete a person and everything about them")
     forget.add_argument("name")

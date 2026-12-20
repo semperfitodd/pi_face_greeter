@@ -11,24 +11,24 @@ from pi_face_greeter.settings import SettingsError, SettingsFile
 def root(tmp_path: Path) -> Path:
     (tmp_path / "config").mkdir()
     (tmp_path / "config" / "config.yaml").write_text(
-        "# hand-written\nbrain:\n  owner_name: Todd\nwake:\n  threshold: 0.6\n"
+        "# hand-written\nbrain:\n  assistant_name: Freyja\nwake:\n  threshold: 0.6\n"
     )
     return tmp_path
 
 
 def test_changes_are_saved_apart_from_config_yaml_and_loaded_on_top(root: Path) -> None:
     settings = SettingsFile(load_config(root))
-    described = settings.update({"wake.threshold": 0.8, "weather.latitude": 38.9})
+    described = settings.update({"wake.threshold": 0.8, "weather.units": "celsius"})
     assert described["values"]["wake.threshold"] == 0.8
-    assert described["values"]["brain.owner_name"] == "Todd"
+    assert described["values"]["brain.assistant_name"] == "Freyja"
     assert described["restart_needed"] is True
     assert yaml.safe_load((root / "data" / "settings.yaml").read_text()) == {
         "wake": {"threshold": 0.8},
-        "weather": {"latitude": 38.9},
+        "weather": {"units": "celsius"},
     }
     assert "# hand-written" in (root / "config" / "config.yaml").read_text()
     reloaded = load_config(root)
-    assert reloaded.wake.threshold == 0.8 and reloaded.brain.owner_name == "Todd"
+    assert reloaded.wake.threshold == 0.8 and reloaded.weather.units == "celsius"
     assert SettingsFile(reloaded).describe()["restart_needed"] is False
 
 
@@ -45,6 +45,10 @@ def test_bad_changes_are_refused_and_nothing_is_written(root: Path) -> None:
     assert not (root / "data" / "settings.yaml").exists()
 
 
-def test_optional_settings_can_be_cleared(root: Path) -> None:
+def test_office_location_is_saved_and_cleared(root: Path) -> None:
     settings = SettingsFile(load_config(root))
-    assert settings.update({"brain.owner_name": ""})["values"]["brain.owner_name"] is None
+    settings.set_office("1 Main St", 38.9, -77.0)
+    assert settings.effective().office.located and settings.describe()["restart_needed"]
+    assert load_config(root).office.address == "1 Main St"
+    settings.set_office(None, None, None)
+    assert not settings.effective().office.located

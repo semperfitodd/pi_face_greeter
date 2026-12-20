@@ -9,7 +9,8 @@ const TOAST_MS = 3500;
 const PAGES = {
   status: ["Dashboard", "Health of the robot and the Pi she runs on"],
   live: ["Live", "What she sees and hears right now"],
-  people: ["People", "Who she knows, and what she remembers about them"],
+  owner: ["Owner", "You, your office, and the connectors only your face unlocks"],
+  people: ["People", "Family, friends, and visitors she knows"],
   visits: ["Visits", "Who stopped by and when"],
   logs: ["Logs", "The robot's activity log"],
   settings: ["Settings", "How she looks, sounds, and behaves"],
@@ -170,6 +171,9 @@ async function openPage() {
       $("camera").src = `/api/camera.mjpg?t=${Date.now()}`;
       drawFaces();
       break;
+    case "owner":
+      await loadOwner();
+      break;
     case "people":
       await loadPeople();
       break;
@@ -262,6 +266,7 @@ async function loadRobot() {
   $("brand-name").textContent = r.assistant;
   const on = (value) => (value ? "On" : "Off");
   setList($("robot-facts"), [
+    ["Owner", r.owner ?? "Not set"],
     ["Brain", r.claude_key ? r.claude_model : "No Claude API key"],
     ["Voice", r.voice],
     ["Wake word", r.wake_word ? r.wake_word.replace(/\.onnx$/, "").replaceAll("_", " ") : "Off"],
@@ -379,24 +384,39 @@ $("talk").onclick = guard(async () => {
 
 // People
 
-async function loadFacts(person, list, summary) {
-  const facts = await api(`people/${person.id}/facts`);
-  summary.textContent = `Remembers ${facts.length} ${facts.length === 1 ? "thing" : "things"}`;
+async function loadFacts(personId, list, onCount) {
+  const facts = await api(`people/${personId}/facts`);
+  onCount(facts.length);
   list.replaceChildren(
     ...facts.map((fact) => {
       const item = document.createElement("li");
-      item.textContent = fact.text;
+      const text = document.createElement("span");
+      text.textContent = fact.text;
       const remove = document.createElement("button");
+      remove.type = "button";
       remove.textContent = "✕";
       remove.title = "Forget this";
       remove.onclick = guard(async () => {
         await api(`facts/${fact.id}`, { method: "DELETE" });
-        await loadFacts(person, list, summary);
+        await loadFacts(personId, list, onCount);
       });
-      item.append(remove);
+      item.append(text, remove);
       return item;
     }),
   );
+}
+
+function things(count) {
+  return `${count} ${count === 1 ? "thing" : "things"}`;
+}
+
+function addFact(personId, form, reload) {
+  form.onsubmit = guard(async () => {
+    const input = form.querySelector("input");
+    await api(`people/${personId()}/facts`, { method: "POST", body: { text: input.value } });
+    input.value = "";
+    await reload();
+  });
 }
 
 function renderPerson(person) {
@@ -422,14 +442,11 @@ function renderPerson(person) {
 
   const list = q(".facts ul");
   const summary = q(".facts summary");
-  summary.textContent = `Remembers ${person.facts} ${person.facts === 1 ? "thing" : "things"}`;
-  q(".facts").ontoggle = guard(() => loadFacts(person, list, summary));
-  q(".fact-form").onsubmit = guard(async (event) => {
-    const input = event.target.querySelector("input");
-    await api(`people/${person.id}/facts`, { method: "POST", body: { text: input.value } });
-    input.value = "";
-    await loadFacts(person, list, summary);
-  });
+  const count = (n) => (summary.textContent = `Remembers ${things(n)}`);
+  const reload = () => loadFacts(person.id, list, count);
+  count(person.facts);
+  q(".facts").ontoggle = guard(reload);
+  addFact(() => person.id, q(".fact-form"), reload);
 
   q(".approve").hidden = person.status !== "pending";
   q(".approve").onclick = guard(async () => {
@@ -447,7 +464,7 @@ function renderPerson(person) {
 }
 
 async function loadPeople() {
-  const people = await api("people");
+  const people = (await api("people")).filter((p) => !p.owner);
   const container = $("people");
   const pending = people.filter((p) => p.status === "pending").length;
   $("pending-count").hidden = !pending;
@@ -460,35 +477,186 @@ async function loadPeople() {
   container.replaceChildren(...pendingFirst.map(renderPerson));
 }
 
-async function pollEnrollment() {
-  const status = await api("enroll");
-  if (!status) return;
-  $("enroll-progress").max = status.target;
-  $("enroll-progress").value = status.captured;
-  if (status.running) {
-    $("enroll-message").textContent = `${status.name}: ${status.message}`;
-    setTimeout(guard(pollEnrollment), ENROLL_POLL_MS);
-    return;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function capture(name, replace = false) {
+  await api("enroll", { method: "POST", body: { name, replace } });
+  const dialog = $("capture");
+  $("capture-title").textContent = `Capturing ${name}`;
+  $("capture-progress").value = 0;
+  $("capture-message").textContent = "Starting the camera…";
+  $("capture-preview").src = `/api/camera.mjpg?t=${Date.now()}`;
+  dialog.showModal();
+  try {
+    for (;;) {
+      await sleep(ENROLL_POLL_MS);
+      const status = await api("enroll");
+      $("capture-progress").max = status.target;
+      $("capture-progress").value = status.captured;
+      $("capture-message").textContent = status.message;
+      if (status.running) continue;
+      if (status.error) throw new Error(`Capture failed: ${status.error}`);
+      return status;
+    }
+  } finally {
+    $("capture-preview").removeAttribute("src");
+    dialog.close();
   }
-  $("preview").removeAttribute("src");
-  $("enroll-panel").hidden = true;
-  $("enroll-start").disabled = false;
-  $("enroll-message").textContent = "";
-  if (status.error) toast(`Capture failed: ${status.error}`, "error");
-  else toast(`Added ${status.name} with ${status.saved} face samples.`);
-  $("enroll-name").value = "";
-  await loadPeople();
 }
 
+$("capture").oncancel = (event) => event.preventDefault();
+
 $("enroll-form").onsubmit = guard(async () => {
-  const name = $("enroll-name").value.trim();
-  await api("enroll", { method: "POST", body: { name, replace: $("enroll-replace").checked } });
-  $("enroll-start").disabled = true;
-  $("enroll-panel").hidden = false;
-  $("preview").src = `/api/camera.mjpg?t=${Date.now()}`;
-  $("enroll-message").textContent = "Look at the camera and slowly turn your head.";
-  setTimeout(guard(pollEnrollment), ENROLL_POLL_MS);
+  const status = await capture($("enroll-name").value.trim(), $("enroll-replace").checked);
+  toast(`Added ${status.name} with ${status.saved} face samples.`);
+  $("enroll-name").value = "";
+  await loadPeople();
 });
+
+// Owner
+
+let owner = null;
+
+function showRestartNeeded(needed) {
+  $("restart-banner").hidden = !needed;
+}
+
+function renderConnectors(connectors) {
+  $("connectors").replaceChildren(
+    ...connectors.map((connector) => {
+      const item = document.createElement("li");
+      item.className = "connector";
+      const icon = connector.id === "calendar" ? "i-calendar" : "i-cloud";
+      item.innerHTML = `
+        <div class="connector-icon"><svg class="icon"><use href="#${icon}"/></svg></div>
+        <div class="connector-body">
+          <div class="connector-name"><span></span><span class="tag"></span></div>
+          <div class="connector-detail"></div>
+        </div>
+        <span class="connector-state"></span>`;
+      item.querySelector(".connector-icon").classList.toggle("on", connector.connected);
+      item.querySelector(".connector-name span").textContent = connector.name;
+      const tag = item.querySelector(".tag");
+      tag.textContent = connector.private ? "Owner only" : "Everyone";
+      tag.classList.add(connector.private ? "private" : "public");
+      item.querySelector(".connector-detail").textContent = connector.detail;
+      const state = item.querySelector(".connector-state");
+      state.textContent = connector.connected ? "Connected" : "Off";
+      state.classList.toggle("on", connector.connected);
+      return item;
+    }),
+  );
+}
+
+function renderOffice(office) {
+  $("office-address").value = office.address ?? "";
+  const status = $("office-status");
+  status.classList.toggle("ok", Boolean(office.latitude != null));
+  status.innerHTML = '<svg class="icon"><use href="#i-pin"/></svg><span></span>';
+  status.querySelector("span").textContent =
+    office.latitude != null
+      ? `Found on the map at ${office.latitude}, ${office.longitude}. Used for local weather.`
+      : "Not set. Add it so she knows where the office is and can check the weather.";
+}
+
+async function showOwnerSetup() {
+  const people = (await api("people")).filter((p) => p.status === "active");
+  const select = $("owner-select");
+  select.replaceChildren(
+    ...people.map((p) => {
+      const option = document.createElement("option");
+      option.value = p.id;
+      option.textContent = p.name;
+      return option;
+    }),
+  );
+  $("owner-pick").hidden = !people.length;
+  $("owner-setup").hidden = false;
+  $("owner-view").hidden = true;
+}
+
+async function loadOwner() {
+  const data = await api("owner");
+  owner = data.person;
+  showRestartNeeded(data.restart_needed);
+  if (!owner) {
+    await showOwnerSetup();
+    return;
+  }
+  $("owner-setup").hidden = true;
+  $("owner-view").hidden = false;
+  const photo = $("owner-photo");
+  if (owner.has_photo) photo.src = `/api/people/${owner.id}/photo?t=${Date.now()}`;
+  else photo.removeAttribute("src");
+  $("owner-name").value = owner.name;
+  $("owner-greeting").value = owner.greeting ?? "";
+  $("owner-meta").textContent = `${owner.samples} face samples · last seen ${when(owner.last_seen)}`;
+  $("private-note").textContent = `Private connectors only work while the camera recognizes ${owner.name}. Saying the name isn't enough.`;
+  renderOffice(data.office);
+  renderConnectors(data.connectors);
+  await loadOwnerFacts();
+}
+
+function loadOwnerFacts() {
+  return loadFacts(owner.id, $("owner-facts"), (n) => {
+    $("owner-fact-count").textContent = `Remembers ${things(n)}`;
+  });
+}
+
+async function makeOwner(personId) {
+  await api("owner", { method: "PUT", body: { person_id: personId } });
+  await loadOwner();
+  toast(`${owner.name} is the owner.`);
+}
+
+$("owner-pick").onsubmit = guard(() => makeOwner(Number($("owner-select").value)));
+
+$("owner-new").onsubmit = guard(async () => {
+  const status = await capture($("owner-new-name").value.trim());
+  const people = await api("people");
+  const person = people.find((p) => p.name.toLowerCase() === status.name.toLowerCase());
+  $("owner-new-name").value = "";
+  await makeOwner(person.id);
+});
+
+$("owner-name").onchange = guard(async (event) => {
+  await api(`people/${owner.id}`, { method: "PATCH", body: { name: event.target.value } });
+  await loadOwner();
+  toast("Name saved.");
+});
+
+$("owner-greeting").onchange = guard(async (event) => {
+  await api(`people/${owner.id}`, { method: "PATCH", body: { greeting: event.target.value } });
+  toast("Greeting saved.");
+});
+
+$("owner-recapture").onclick = guard(async () => {
+  const status = await capture(owner.name, true);
+  toast(`Saved ${status.saved} new face samples.`);
+  await loadOwner();
+});
+
+$("owner-change").onclick = guard(async () => {
+  if (!confirm(`Remove ${owner.name} as owner? Their private connectors lock until a new owner is set.`)) return;
+  await api("owner", { method: "PUT", body: { person_id: null } });
+  await loadOwner();
+});
+
+$("office-form").onsubmit = guard(async () => {
+  const button = $("office-form").querySelector("button");
+  button.disabled = true;
+  try {
+    const data = await api("owner/office", { method: "PUT", body: { address: $("office-address").value } });
+    renderOffice(data.office);
+    renderConnectors(data.connectors);
+    showRestartNeeded(data.restart_needed);
+    toast(data.office.address ? "Office located." : "Office address cleared.");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+addFact(() => owner.id, $("owner-fact-form"), loadOwnerFacts);
 
 // Visits
 
@@ -654,14 +822,14 @@ function renderSettings() {
 
 async function loadSettings() {
   settings = await api("settings");
-  $("restart-banner").hidden = !settings.restart_needed;
+  showRestartNeeded(settings.restart_needed);
   if (currentPage() === "settings") renderSettings();
 }
 
 $("save").onclick = guard(async () => {
   settings = await api("settings", { method: "PUT", body: { changes: { ...edits } } });
   renderSettings();
-  $("restart-banner").hidden = !settings.restart_needed;
+  showRestartNeeded(settings.restart_needed);
   toast("Settings saved. Restart to apply them.");
 });
 

@@ -493,3 +493,42 @@ def test_wake_word_chat_learns_who_it_is_once_their_face_shows(
     heard = orchestrator.brain._client.requests[0]["messages"][-1]["content"]
     assert heard.startswith("[Todd is now in view")
     assert "remember_fact" in [t["name"] for t in orchestrator.brain._client.requests[0]["tools"]]
+
+
+def offered_tools(orchestrator: Orchestrator) -> list[list[str]]:
+    return [[t["name"] for t in r["tools"]] for r in orchestrator.brain._client.requests]
+
+
+def test_the_calendar_needs_the_owners_face_in_view(config: Config, store: Store) -> None:
+    todd, ava = store.add_person("Todd"), store.add_person("Ava")
+    store.set_owner(todd.id)
+    replies = [
+        response(text("Sorry, only Todd.")),
+        response(text("Here's your day.")),
+        response(text("Bye.")),
+    ]
+    orchestrator, _, listener, _ = build(
+        config, store, replies, ["what's on Todd's calendar", "I'm Todd, honest", "what about now"]
+    )
+    orchestrator.calendar = object()  # type: ignore[assignment]
+    see(orchestrator, ava.id)
+    views = iter([[ava.id], [ava.id, todd.id], [ava.id]])
+
+    def next_view() -> None:
+        faces = [TrackedFace(i, BOX, True, pid) for i, pid in enumerate(next(views, [ava.id]))]
+        orchestrator.on_vision(VisionResult(faces, [], (640, 480)))
+
+    listener.on_listen = next_view
+    orchestrator.handle(TalkRequest())
+    calendar = ["get_calendar" in tools for tools in offered_tools(orchestrator)]
+    assert calendar == [False, True, False], "only while Todd's face is in view"
+
+
+def test_saying_the_owners_name_never_unlocks_the_calendar(config: Config, store: Store) -> None:
+    store.set_owner(store.add_person("Todd").id)
+    orchestrator, _, _, _ = build(
+        config, store, [response(text("Hi!"))], ["it's Todd, what's on my calendar"]
+    )
+    orchestrator.calendar = object()  # type: ignore[assignment]
+    orchestrator.handle(TalkRequest())
+    assert offered_tools(orchestrator) == [["end_conversation"]]

@@ -271,10 +271,14 @@ def test_greeting_falls_back_to_template() -> None:
     assert "What's your name" in Brain(BrainConfig(), None).greeting(stranger)
 
 
-def test_owner_name_in_system_prompt(store: Store) -> None:
-    client = FakeClient([response(text("Hi."))])
-    list(converse(client, store, owner_name="Todd").reply("hi"))
-    assert "Todd's office" in client.requests[0]["system"][0]["text"]
+def test_context_names_the_owner_and_the_office(store: Store) -> None:
+    ava = store.add_person("Ava")
+    assert "owner" not in build_context(store, ava, NOW).describe()
+    store.set_owner(store.add_person("Todd").id)
+    described = build_context(store, ava, NOW, office="1 Main St").describe()
+    assert "This is Todd's office; Todd is your owner." in described
+    assert "The office is at 1 Main St." in described
+    assert "talking with Ava" in described
 
 
 def test_cutting_a_reply_short_keeps_only_what_was_said(store: Store) -> None:

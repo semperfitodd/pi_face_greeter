@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from pi_face_greeter.config import load_config
 from pi_face_greeter.enrollment import photo_path
 from pi_face_greeter.events import EventBus
+from pi_face_greeter.geocode import AddressNotFoundError, Place
 from pi_face_greeter.store import Store
 from pi_face_greeter.web import MAX_LOGIN_FAILURES, Services, Sessions, create_app
 
@@ -213,3 +214,31 @@ def test_admin_edits_settings_and_restart_needs_a_service(client: TestClient) ->
     bad = client.put("/api/settings", json={"changes": {"wake.patience": 0}})
     assert bad.status_code == 422
     assert client.post("/api/restart").status_code == 503
+
+
+def test_admin_sets_the_owner_and_locates_the_office(
+    client: TestClient, services: Services
+) -> None:
+    def locate(address: str) -> Place:
+        if "nowhere" in address:
+            raise AddressNotFoundError("no match")
+        return Place(38.9, -77.0)
+
+    services.locate = locate
+    assert client.get("/api/owner").status_code == 401
+    login(client)
+    empty = client.get("/api/owner").json()
+    assert empty["person"] is None and not empty["office"]["address"]
+    assert [c["id"] for c in empty["connectors"]] == ["weather", "calendar"]
+
+    todd = services.store.add_person("Todd")
+    chosen = client.put("/api/owner", json={"person_id": todd.id}).json()
+    assert chosen["person"]["name"] == "Todd" and chosen["person"]["owner"]
+    assert client.put("/api/owner", json={"person_id": 999}).status_code == 404
+
+    located = client.put("/api/owner/office", json={"address": " 1  Main St "}).json()
+    assert located["office"] == {"address": "1 Main St", "latitude": 38.9, "longitude": -77.0}
+    assert located["connectors"][0]["connected"] and located["restart_needed"]
+    assert client.put("/api/owner/office", json={"address": "nowhere"}).status_code == 422
+    cleared = client.put("/api/owner/office", json={"address": ""}).json()
+    assert cleared["office"]["latitude"] is None

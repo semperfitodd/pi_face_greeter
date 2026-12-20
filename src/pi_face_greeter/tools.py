@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from pi_face_greeter.config import BrainConfig
 from pi_face_greeter.gcal import DAYS, Calendar
 from pi_face_greeter.store import Person, Store
 from pi_face_greeter.weather import WHEN, Weather
@@ -172,32 +171,22 @@ def calendar_tool(calendar: Calendar, clock: Callable[[], datetime]) -> Tool:
     return Tool(
         name="get_calendar",
         description=(
-            "Get the events on your owner's calendar for today or tomorrow. Only for the owner's "
-            "own schedule questions."
+            "Get the events on the owner's calendar for today or tomorrow. Only answer the "
+            "owner's own questions about their schedule."
         ),
         handler=lambda args: calendar.report(choice(args["day"], DAYS), clock()),
         params={"day": "One of: today, tomorrow."},
     )
 
 
-def is_owner(config: BrainConfig, person: Person | None) -> bool:
-    return bool(
-        config.owner_name and person and person.name.casefold() == config.owner_name.casefold()
-    )
+def public_tools(weather: Weather | None) -> list[Tool]:
+    """Office information anyone may ask about."""
+    return [weather_tool(weather)] if weather else []
 
 
-def info_tools(
-    config: BrainConfig,
-    person: Person | None,
-    weather: Weather | None,
-    calendar: Calendar | None,
-    clock: Callable[[], datetime],
-) -> list[Tool]:
-    """Calendar details are only ever available to the owner, whatever the prompt says."""
-    tools = [weather_tool(weather)] if weather else []
-    if calendar and is_owner(config, person):
-        tools.append(calendar_tool(calendar, clock))
-    return tools
+def owner_tools(calendar: Calendar | None, clock: Callable[[], datetime]) -> list[Tool]:
+    """The owner's private connectors. Only offered while the camera recognizes the owner."""
+    return [calendar_tool(calendar, clock)] if calendar else []
 
 
 def conversation_tools(
