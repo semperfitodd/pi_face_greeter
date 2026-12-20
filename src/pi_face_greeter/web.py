@@ -28,6 +28,7 @@ from pi_face_greeter.enrollment import Enroller, photo_path
 from pi_face_greeter.events import EventBus
 from pi_face_greeter.store import DuplicateNameError, Person, Store, UnknownPersonError
 from pi_face_greeter.vision import EMBEDDING_MODEL_ID
+from pi_face_greeter.volume import Volume, VolumeError
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +96,11 @@ class Services:
     enroller: Enroller | None = None
     on_talk: Callable[[], None] | None = None
     on_people_changed: Callable[[], None] = field(default=lambda: None)
+    volume: Volume | None = None
+
+
+class VolumeLevel(BaseModel):
+    percent: int = Field(ge=0, le=100)
 
 
 class Login(BaseModel):
@@ -242,6 +248,26 @@ def create_app(services: Services) -> FastAPI:
     def logout(response: Response, pgf_session: Annotated[str | None, Cookie()] = None) -> None:
         sessions.logout(pgf_session)
         response.delete_cookie(SESSION_COOKIE)
+
+    def volume_control() -> Volume:
+        if services.volume is None:
+            raise HTTPException(503, "Volume control needs PipeWire (wpctl)")
+        return services.volume
+
+    @app.get("/api/volume", dependencies=[Admin])
+    def volume() -> VolumeLevel:
+        try:
+            return VolumeLevel(percent=min(volume_control().get(), 100))
+        except VolumeError as exc:
+            raise HTTPException(503, str(exc)) from exc
+
+    @app.put("/api/volume", dependencies=[Admin])
+    def set_volume(body: VolumeLevel) -> VolumeLevel:
+        try:
+            volume_control().set(body.percent)
+        except VolumeError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        return body
 
     @app.get("/api/people", dependencies=[Admin])
     def people() -> list[dict[str, Any]]:

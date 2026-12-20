@@ -39,6 +39,7 @@ from pi_face_greeter.vision import (
     VisionResult,
     build_matcher,
 )
+from pi_face_greeter.volume import build_volume
 from pi_face_greeter.wake import WakeWord, WakeWordModel
 from pi_face_greeter.weather import Weather, build_weather
 from pi_face_greeter.web import Services, create_app, serve
@@ -553,6 +554,7 @@ async def run_robot(config: Config) -> None:
             enroller=enroller,
             on_talk=orchestrator.request_talk,
             on_people_changed=people_changed,
+            volume=build_volume(config.audio_out.device),
         )
         logger.info("Face page on http://%s:%d", config.web.host, config.web.port)
         try:

@@ -23,6 +23,14 @@
     </section>
 
     <div id="admin" hidden>
+      <section id="volume-section" hidden>
+        <h2>Speaker volume</h2>
+        <div class="volume">
+          <input id="volume" type="range" min="0" max="100" step="5" aria-label="Speaker volume">
+          <output id="volume-value"></output>
+        </div>
+      </section>
+
       <section>
         <h2>Add or re-enroll a face</h2>
         <form id="enroll-form">

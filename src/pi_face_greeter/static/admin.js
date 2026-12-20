@@ -34,7 +34,18 @@ async function showAdmin() {
   $("login").hidden = true;
   $("admin").hidden = false;
   $("logout").hidden = false;
-  await refresh();
+  await Promise.all([refresh(), loadVolume()]);
+}
+
+async function loadVolume() {
+  try {
+    const { percent } = await api("volume");
+    $("volume").value = percent;
+    $("volume-value").textContent = `${percent}%`;
+    $("volume-section").hidden = false;
+  } catch {
+    $("volume-section").hidden = true;
+  }
 }
 
 async function refresh() {
@@ -157,6 +168,14 @@ $("enroll-form").onsubmit = guard(async () => {
   $("preview").src = `/api/camera.mjpg?t=${Date.now()}`;
   $("enroll-message").textContent = "Look at the camera and slowly turn your head.";
   setTimeout(guard(pollEnrollment), ENROLL_POLL_MS);
+});
+
+$("volume").oninput = () => {
+  $("volume-value").textContent = `${$("volume").value}%`;
+};
+
+$("volume").onchange = guard(async () => {
+  await api("volume", { method: "PUT", body: { percent: Number($("volume").value) } });
 });
 
 $("login-form").onsubmit = async (event) => {

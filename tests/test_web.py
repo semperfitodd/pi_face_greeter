@@ -167,3 +167,25 @@ def test_page_links_change_when_the_files_do(client: TestClient) -> None:
     assert re.search(r'href="/static/face\.css\?v=[0-9a-f]{12}"', html)
     assert re.search(r'src="/static/face\.js\?v=[0-9a-f]{12}"', html)
     assert re.search(r'/static/admin\.css\?v=[0-9a-f]{12}"', client.get("/admin").text)
+
+
+class FakeVolume:
+    def __init__(self) -> None:
+        self.percent = 10
+
+    def get(self) -> int:
+        return self.percent
+
+    def set(self, percent: int) -> None:
+        self.percent = percent
+
+
+def test_admin_reads_and_sets_the_volume(services: Services, client: TestClient) -> None:
+    assert client.get("/api/volume").status_code == 401
+    login(client)
+    assert client.get("/api/volume").status_code == 503, "no volume control off the Pi"
+    services.volume = FakeVolume()  # type: ignore[assignment]
+    assert client.get("/api/volume").json() == {"percent": 10}
+    assert client.put("/api/volume", json={"percent": 60}).json() == {"percent": 60}
+    assert services.volume.percent == 60  # type: ignore[union-attr]
+    assert client.put("/api/volume", json={"percent": 101}).status_code == 422

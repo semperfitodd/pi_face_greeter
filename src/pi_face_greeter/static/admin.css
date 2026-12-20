@@ -89,3 +89,7 @@ form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .photo:not([src]) {
   content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 88 88'%3E%3Crect width='88' height='88' fill='%231f2a48'/%3E%3Ccircle cx='44' cy='34' r='16' fill='%238d9bbb'/%3E%3Cpath d='M14 84c4-20 18-28 30-28s26 8 30 28z' fill='%238d9bbb'/%3E%3C/svg%3E");
 }
+
+.volume { display: flex; align-items: center; gap: 12px; }
+.volume input { flex: 1; padding: 0; accent-color: var(--accent); }
+.volume output { min-width: 3.5em; text-align: right; }
