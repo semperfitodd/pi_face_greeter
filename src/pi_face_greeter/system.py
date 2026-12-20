@@ -29,7 +29,7 @@ THROTTLE_FLAGS = {
 
 def read(path: Path) -> str | None:
     try:
-        return path.read_text().strip()
+        return path.read_text().strip().rstrip("\x00")
     except OSError:
         return None
 
