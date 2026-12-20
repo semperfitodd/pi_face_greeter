@@ -189,3 +189,15 @@ def test_admin_reads_and_sets_the_volume(services: Services, client: TestClient)
     assert client.put("/api/volume", json={"percent": 60}).json() == {"percent": 60}
     assert services.volume.percent == 60  # type: ignore[union-attr]
     assert client.put("/api/volume", json={"percent": 101}).status_code == 422
+
+
+def test_admin_sees_system_health_robot_settings_and_logs(client: TestClient) -> None:
+    for path in ("/api/system", "/api/robot", "/api/logs"):
+        assert client.get(path).status_code == 401
+    login(client)
+    stats = client.get("/api/system").json()
+    assert stats["disk"]["total"] > 0 and stats["cores"] >= 1
+    assert {"temperature_c", "throttling", "memory", "app"} <= set(stats)
+    robot = client.get("/api/robot").json()
+    assert robot["assistant"] == "Freyja" and robot["claude_key"] is False
+    assert isinstance(client.get("/api/logs").json(), list)

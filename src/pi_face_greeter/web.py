@@ -27,6 +27,7 @@ from pi_face_greeter.config import Config, WebConfig
 from pi_face_greeter.enrollment import Enroller, photo_path
 from pi_face_greeter.events import EventBus
 from pi_face_greeter.store import DuplicateNameError, Person, Store, UnknownPersonError
+from pi_face_greeter.system import SystemMonitor, recent_logs
 from pi_face_greeter.vision import EMBEDDING_MODEL_ID
 from pi_face_greeter.volume import Volume, VolumeError
 
@@ -248,6 +249,33 @@ def create_app(services: Services) -> FastAPI:
     def logout(response: Response, pgf_session: Annotated[str | None, Cookie()] = None) -> None:
         sessions.logout(pgf_session)
         response.delete_cookie(SESSION_COOKIE)
+
+    monitor = SystemMonitor(data_path)
+
+    @app.get("/api/system", dependencies=[Admin])
+    def system() -> dict[str, Any]:
+        return monitor.stats()
+
+    @app.get("/api/robot", dependencies=[Admin])
+    def robot() -> dict[str, Any]:
+        config, secrets = services.config, services.config.secrets
+        return {
+            "assistant": config.brain.assistant_name,
+            "owner": config.brain.owner_name,
+            "claude_model": config.brain.model,
+            "claude_key": secrets.anthropic_api_key is not None,
+            "voice": config.audio_out.voice,
+            "speech_model": config.audio_in.stt_model,
+            "wake_word": config.wake.model,
+            "wake_threshold": config.wake.threshold,
+            "weather": config.weather.latitude is not None and config.weather.longitude is not None,
+            "calendar": secrets.google_refresh_token is not None,
+            "camera": services.camera is not None,
+        }
+
+    @app.get("/api/logs", dependencies=[Admin])
+    def logs() -> list[str]:
+        return recent_logs()
 
     def volume_control() -> Volume:
         if services.volume is None:

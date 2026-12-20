@@ -2,80 +2,176 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pi Face Greeter admin</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Freyja admin</title>
   <link rel="stylesheet" href="/static/admin.css">
 </head>
 <body>
-  <header>
-    <h1>Pi Face Greeter</h1>
-    <nav><a href="/">Face</a> <button id="logout" hidden>Log out</button></nav>
-  </header>
-
-  <main>
-    <section id="login" hidden>
-      <h2>Admin login</h2>
-      <form id="login-form">
-        <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" required>
-        <button>Log in</button>
-      </form>
+  <section id="login" class="login" hidden>
+    <form id="login-form" class="card">
+      <h1>Freyja admin</h1>
+      <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" required>
+      <button class="primary">Log in</button>
       <p class="error" id="login-error"></p>
-    </section>
+    </form>
+  </section>
 
-    <div id="admin" hidden>
-      <section id="volume-section" hidden>
-        <h2>Speaker volume</h2>
-        <div class="volume">
-          <input id="volume" type="range" min="0" max="100" step="5" aria-label="Speaker volume">
-          <output id="volume-value"></output>
+  <div id="app" class="app" hidden>
+    <header class="topbar">
+      <div class="brand"><span class="logo" aria-hidden="true"></span><span id="brand-name">Freyja</span></div>
+      <span id="robot-state" class="pill">connecting</span>
+      <div class="spacer"></div>
+      <a class="ghost" href="/" target="_blank">Face</a>
+      <button id="logout" class="ghost">Log out</button>
+    </header>
+
+    <nav class="nav" aria-label="Sections">
+      <a href="#status" data-page="status"><span class="icon">◉</span>Status</a>
+      <a href="#live" data-page="live"><span class="icon">▶</span>Live</a>
+      <a href="#people" data-page="people"><span class="icon">☺</span>People</a>
+      <a href="#visits" data-page="visits"><span class="icon">◷</span>Visits</a>
+      <a href="#logs" data-page="logs"><span class="icon">≡</span>Logs</a>
+      <a href="#settings" data-page="settings"><span class="icon">⚙</span>Settings</a>
+    </nav>
+
+    <main>
+      <section id="page-status" class="page">
+        <h2>Status</h2>
+        <div id="alerts"></div>
+        <div class="grid">
+          <article class="card stat">
+            <h3>Temperature</h3>
+            <p class="big" id="temp">–</p>
+            <p class="sub" id="fan"></p>
+          </article>
+          <article class="card stat">
+            <h3>CPU</h3>
+            <p class="big" id="cpu">–</p>
+            <p class="sub" id="load"></p>
+          </article>
+          <article class="card stat">
+            <h3>Memory</h3>
+            <p class="big" id="memory">–</p>
+            <div class="bar"><span id="memory-bar"></span></div>
+            <p class="sub" id="swap"></p>
+          </article>
+          <article class="card stat">
+            <h3>Storage</h3>
+            <p class="big" id="disk">–</p>
+            <div class="bar"><span id="disk-bar"></span></div>
+          </article>
+          <article class="card stat">
+            <h3>Power</h3>
+            <p class="big" id="power">–</p>
+            <p class="sub" id="throttle"></p>
+          </article>
+          <article class="card stat">
+            <h3>Wi-Fi</h3>
+            <p class="big" id="wifi">–</p>
+            <p class="sub" id="ip"></p>
+          </article>
+        </div>
+        <div class="grid two">
+          <article class="card">
+            <h3>Robot</h3>
+            <dl id="robot-facts" class="facts-list"></dl>
+          </article>
+          <article class="card">
+            <h3>System</h3>
+            <dl id="system-facts" class="facts-list"></dl>
+          </article>
         </div>
       </section>
 
-      <section>
-        <h2>Add or re-enroll a face</h2>
-        <form id="enroll-form">
-          <input id="enroll-name" placeholder="Name" maxlength="60" required>
-          <label><input id="enroll-replace" type="checkbox"> Replace old samples</label>
-          <button id="enroll-start">Start</button>
-        </form>
-        <div id="enroll-panel" hidden>
-          <img id="preview" alt="Live camera">
-          <div>
-            <progress id="enroll-progress" max="10" value="0"></progress>
-            <p id="enroll-message"></p>
+      <section id="page-live" class="page">
+        <h2>Live</h2>
+        <div class="live">
+          <div class="camera card">
+            <div class="camera-frame">
+              <img id="camera" alt="What the camera sees">
+              <canvas id="boxes"></canvas>
+            </div>
+            <p class="sub" id="camera-note">Faces she recognizes are labeled by name.</p>
+          </div>
+          <div class="card conversation">
+            <div class="row between">
+              <h3>Conversation</h3>
+              <button id="talk" class="primary">Talk to her</button>
+            </div>
+            <ol id="transcript" class="transcript"></ol>
+            <p id="partial" class="partial"></p>
           </div>
         </div>
       </section>
 
-      <section>
+      <section id="page-people" class="page">
         <h2>People</h2>
+        <article class="card">
+          <h3>Add or re-enroll a face</h3>
+          <form id="enroll-form" class="row wrap">
+            <input id="enroll-name" placeholder="Name" maxlength="60" required>
+            <label class="check"><input id="enroll-replace" type="checkbox"> Replace old samples</label>
+            <button id="enroll-start" class="primary">Start</button>
+          </form>
+          <div id="enroll-panel" class="enroll" hidden>
+            <img id="preview" alt="Live camera">
+            <div>
+              <progress id="enroll-progress" max="10" value="0"></progress>
+              <p id="enroll-message"></p>
+            </div>
+          </div>
+        </article>
         <div id="people"></div>
       </section>
 
-      <section>
-        <h2>Recent visits</h2>
-        <ul id="visits"></ul>
+      <section id="page-visits" class="page">
+        <h2>Visits</h2>
+        <article class="card"><ul id="visits" class="visits"></ul></article>
       </section>
-    </div>
-  </main>
+
+      <section id="page-logs" class="page">
+        <div class="row between">
+          <h2>Logs</h2>
+          <label class="check"><input id="errors-only" type="checkbox"> Warnings and errors only</label>
+        </div>
+        <pre id="logs" class="card logs"></pre>
+      </section>
+
+      <section id="page-settings" class="page">
+        <h2>Settings</h2>
+        <article class="card" id="volume-card" hidden>
+          <h3>Speaker volume</h3>
+          <div class="volume">
+            <input id="volume" type="range" min="0" max="100" step="5" aria-label="Speaker volume">
+            <output id="volume-value"></output>
+          </div>
+        </article>
+        <article class="card">
+          <h3>Configuration</h3>
+          <p class="sub">Set in config/config.yaml and .env on the Pi; restart the robot after changing them.</p>
+          <dl id="config-facts" class="facts-list"></dl>
+        </article>
+      </section>
+    </main>
+  </div>
 
   <template id="person-template">
-    <article class="person">
+    <article class="card person">
       <img class="photo" alt="">
       <div class="details">
         <div class="row">
           <input class="name" maxlength="60" aria-label="Name">
           <span class="badge"></span>
         </div>
-        <p class="meta"></p>
+        <p class="sub meta"></p>
         <input class="greeting" maxlength="200" placeholder="Custom greeting (optional)" aria-label="Greeting">
         <details class="facts">
           <summary></summary>
           <ul></ul>
-          <form class="fact-form"><input maxlength="200" placeholder="Add a fact" required><button>Add</button></form>
+          <form class="fact-form row"><input maxlength="200" placeholder="Add a fact" required><button>Add</button></form>
         </details>
-        <div class="actions">
-          <button class="approve" hidden>Approve</button>
+        <div class="row">
+          <button class="approve primary" hidden>Approve</button>
           <button class="danger delete">Forget</button>
         </div>
       </div>
