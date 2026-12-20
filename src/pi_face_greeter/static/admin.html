@@ -293,6 +293,55 @@
     <p id="capture-message" class="muted"></p>
   </dialog>
 
+  <dialog id="google" class="modal wide">
+    <form method="dialog"><button class="modal-close" aria-label="Close">✕</button></form>
+    <div class="modal-head">
+      <div class="connector-icon on"><svg class="icon"><use href="#i-calendar"/></svg></div>
+      <div>
+        <h2>Connect Google Calendar</h2>
+        <p class="muted">Read-only. She only uses it while the camera recognizes the owner.</p>
+      </div>
+    </div>
+
+    <form id="google-client" class="google-step">
+      <p class="step-intro">One-time setup in Google Cloud. It's free and doesn't need billing.</p>
+      <ol class="steps">
+        <li><a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Create a project</a> in Google Cloud.</li>
+        <li>Turn on the <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener">Google Calendar API</a> for it.</li>
+        <li>Open <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">Google Auth Platform</a>, set it up as <b>External</b>, then under Audience press <b>Publish app</b>. Otherwise Google signs her out every 7 days.</li>
+        <li>Under <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clients</a>, create a client of type <b>Desktop app</b> and copy its ID and secret here.</li>
+      </ol>
+      <label class="field">Client ID
+        <input name="client_id" placeholder="…apps.googleusercontent.com" autocomplete="off" required>
+      </label>
+      <label class="field">Client secret
+        <input name="client_secret" type="password" autocomplete="off" required>
+      </label>
+      <div class="form-actions end">
+        <button class="btn primary">Save and continue</button>
+      </div>
+    </form>
+
+    <form id="google-finish" class="google-step">
+      <ol class="steps">
+        <li>
+          <a class="btn primary small" id="google-open" target="_blank" rel="noopener">Open Google sign-in</a>
+          <span class="step-note">Pick your account and allow access. If Google says the app isn't verified, choose <b>Advanced</b>, then <b>Go to</b> it. It's your own app.</span>
+        </li>
+        <li>Google then opens a page that <b>won't load</b> (127.0.0.1). That's expected. Copy that page's whole address from the address bar.</li>
+        <li>
+          Paste it here:
+          <input id="google-returned" placeholder="http://127.0.0.1:8765/?state=…&amp;code=…" autocomplete="off" required>
+        </li>
+      </ol>
+      <div class="form-actions">
+        <button type="button" class="btn ghost small" id="google-change-client">Use a different client</button>
+        <span class="spacer"></span>
+        <button class="btn primary">Finish</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toasts" class="toasts" aria-live="polite"></div>
 
   <template id="person-template">

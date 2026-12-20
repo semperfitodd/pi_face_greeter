@@ -23,10 +23,11 @@ from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
 
 from pi_face_greeter.camera import Camera, CameraError, encode_jpeg
-from pi_face_greeter.config import Config, StreetAddress, WebConfig
+from pi_face_greeter.config import ENV_FILENAME, Config, StreetAddress, WebConfig
 from pi_face_greeter.enrollment import Enroller, photo_path
 from pi_face_greeter.events import EventBus
 from pi_face_greeter.fetch import HttpError
+from pi_face_greeter.gcal import CalendarError, GoogleLink
 from pi_face_greeter.geocode import AddressNotFoundError, Place, locate
 from pi_face_greeter.settings import SettingsError, SettingsFile
 from pi_face_greeter.store import DuplicateNameError, Person, Store, UnknownPersonError
@@ -101,7 +102,9 @@ class Services:
     on_talk: Callable[[], None] | None = None
     on_people_changed: Callable[[], None] = field(default=lambda: None)
     volume: Volume | None = None
-    locate: Callable[[str], Place] = locate
+    locate: Callable[[StreetAddress], Place] = locate
+    google: GoogleLink | None = None
+    """Built from the config's .env when not given."""
 
 
 class VolumeLevel(BaseModel):
@@ -120,6 +123,16 @@ class OwnerChoice(BaseModel):
 class OfficeAddress(BaseModel):
     address: StreetAddress | None
     """None clears the office location."""
+
+
+class GoogleClient(BaseModel):
+    client_id: str = Field(min_length=10, max_length=300)
+    client_secret: str = Field(min_length=5, max_length=300)
+
+
+class ReturnedAddress(BaseModel):
+    url: str = Field(min_length=1, max_length=4000)
+    """The address Google sent the browser back to after allowing access."""
 
 
 class Login(BaseModel):
@@ -195,6 +208,11 @@ def create_app(services: Services) -> FastAPI:
     pin = services.config.secrets.admin_pin
     sessions = Sessions(pin.get_secret_value() if pin else None)
     store, data_path = services.store, services.config.data_path
+    google = services.google or GoogleLink(
+        services.config.root / ENV_FILENAME,
+        services.config.secrets,
+        services.config.calendar.auth_port,
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -288,7 +306,7 @@ def create_app(services: Services) -> FastAPI:
             "wake_word": config.wake.model,
             "wake_threshold": config.wake.threshold,
             "weather": config.office.located,
-            "calendar": secrets.google_refresh_token is not None,
+            "calendar": google.connected,
             "camera": services.camera is not None,
         }
 
@@ -308,10 +326,25 @@ def create_app(services: Services) -> FastAPI:
         except SettingsError as exc:
             raise HTTPException(422, str(exc)) from exc
 
+    def calendar_json() -> dict[str, Any]:
+        if not google.has_client:
+            setup, detail = "client", "Needs a Google sign-in client first. Press Set up."
+        elif not google.connected:
+            setup, detail = "connect", "Ready. Press Connect and sign in with Google."
+        else:
+            setup, detail = "connected", "Read-only. Only while the camera recognizes the owner."
+        return {
+            "id": "calendar",
+            "name": "Google Calendar",
+            "connected": google.connected,
+            "private": True,
+            "setup": setup,
+            "detail": detail,
+        }
+
     def owner_json() -> dict[str, Any]:
         owner = store.owner()
         office = settings_file.effective().office
-        secrets = services.config.secrets
         return {
             "person": person_json(store, data_path, owner) if owner else None,
             "office": office.model_dump(),
@@ -325,17 +358,9 @@ def create_app(services: Services) -> FastAPI:
                     if office.located
                     else "Add the office address to turn it on.",
                 },
-                {
-                    "id": "calendar",
-                    "name": "Google Calendar",
-                    "connected": secrets.google_refresh_token is not None,
-                    "private": True,
-                    "detail": "Read-only. Only while the camera recognizes the owner."
-                    if secrets.google_refresh_token
-                    else "Not signed in. Run pgf calendar-auth on the Pi to connect it.",
-                },
+                calendar_json(),
             ],
-            "restart_needed": settings_file.describe()["restart_needed"],
+            "restart_needed": settings_file.describe()["restart_needed"] or google.changed,
         }
 
     @app.get("/api/owner", dependencies=[Admin])
@@ -361,6 +386,33 @@ def create_app(services: Services) -> FastAPI:
             except HttpError as exc:
                 raise HTTPException(502, f"The address lookup failed: {exc}") from exc
         settings_file.set_office(address, place)
+        return owner_json()
+
+    @app.put("/api/calendar/client", dependencies=[Admin])
+    def set_google_client(body: GoogleClient) -> dict[str, Any]:
+        google.set_client(body.client_id, body.client_secret)
+        return owner_json()
+
+    @app.post("/api/calendar/connect", dependencies=[Admin])
+    def connect_calendar() -> dict[str, str]:
+        try:
+            return {"url": google.start()}
+        except CalendarError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/api/calendar/finish", dependencies=[Admin])
+    def finish_calendar(body: ReturnedAddress) -> dict[str, Any]:
+        try:
+            google.finish(body.url)
+        except CalendarError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except HttpError as exc:
+            raise HTTPException(502, f"Google didn't accept the sign-in: {exc}") from exc
+        return owner_json()
+
+    @app.delete("/api/calendar", dependencies=[Admin])
+    def disconnect_calendar() -> dict[str, Any]:
+        google.disconnect()
         return owner_json()
 
     @app.post("/api/restart", status_code=202, dependencies=[Admin])

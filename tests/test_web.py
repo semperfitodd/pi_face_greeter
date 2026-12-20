@@ -1,5 +1,6 @@
 import asyncio
 import re
+import urllib.parse
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -7,9 +8,10 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from pi_face_greeter.config import StreetAddress, load_config
+from pi_face_greeter.config import Secrets, StreetAddress, load_config
 from pi_face_greeter.enrollment import photo_path
 from pi_face_greeter.events import EventBus
+from pi_face_greeter.gcal import TOKEN_URL, GoogleLink
 from pi_face_greeter.geocode import AddressNotFoundError, Place
 from pi_face_greeter.store import Store
 from pi_face_greeter.web import MAX_LOGIN_FAILURES, Services, Sessions, create_app
@@ -251,3 +253,34 @@ def test_admin_sets_the_owner_and_locates_the_office(
     assert client.put("/api/owner/office", json={"address": blank_city}).status_code == 422
     cleared = client.put("/api/owner/office", json={"address": None}).json()
     assert cleared["office"]["latitude"] is None
+
+
+def test_admin_connects_google_calendar(
+    client: TestClient, services: Services, tmp_path: Path
+) -> None:
+    services.google = GoogleLink(
+        tmp_path / ".env",
+        Secrets(),
+        8765,
+        lambda url, **_: {"refresh_token": "r"} if url == TOKEN_URL else {},
+    )
+    with TestClient(create_app(services)) as app:
+        assert app.post("/api/calendar/connect").status_code == 401
+        login(app)
+        calendar = app.get("/api/owner").json()["connectors"][1]
+        assert calendar["setup"] == "client" and not calendar["connected"]
+        assert app.post("/api/calendar/connect").status_code == 409
+
+        client_keys = {"client_id": "id.apps.googleusercontent.com", "client_secret": "secret"}
+        assert (
+            app.put("/api/calendar/client", json=client_keys).json()["connectors"][1]["setup"]
+            == "connect"
+        )
+        url = app.post("/api/calendar/connect").json()["url"]
+        state = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))["state"]
+        pasted = f"http://127.0.0.1:8765/?code=abc&state={state}"
+        assert app.post("/api/calendar/finish", json={"url": "nonsense"}).status_code == 422
+        connected = app.post("/api/calendar/finish", json={"url": pasted}).json()
+        assert connected["connectors"][1]["setup"] == "connected" and connected["restart_needed"]
+        assert app.get("/api/robot").json()["calendar"] is True
+        assert app.delete("/api/calendar").json()["connectors"][1]["setup"] == "connect"

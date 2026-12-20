@@ -11,19 +11,23 @@ import pytest
 from pi_face_greeter.config import (
     CalendarConfig,
     OfficeConfig,
+    Secrets,
     StreetAddress,
     WeatherConfig,
     load_config,
 )
 from pi_face_greeter.gcal import (
+    REVOKE_URL,
     TOKEN_URL,
     Calendar,
     CalendarError,
+    GoogleLink,
     authorize,
     build_calendar,
     parse_event,
     pkce_pair,
     set_env_value,
+    start_sign_in,
 )
 from pi_face_greeter.geocode import AddressNotFoundError, Place, locate
 from pi_face_greeter.orchestrator import greeting_notes
@@ -256,3 +260,61 @@ def test_authorize_loopback(answer: str, expected: str | None) -> None:
     else:
         with pytest.raises(CalendarError, match="denied"):
             authorize("id", "secret", port, browser, exchange)
+
+
+def returned_from(url: str, **answer: str) -> str:
+    state = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))["state"]
+    return "http://127.0.0.1:8765/?" + urllib.parse.urlencode({**answer, "state": state})
+
+
+def test_google_link_connects_from_a_pasted_address_and_disconnects(tmp_path: Path) -> None:
+    env = tmp_path / ".env"
+    env.write_text("ADMIN_PIN=1\n")
+    calls: list[tuple[str, dict[str, str]]] = []
+
+    def fetch(url: str, **kwargs: Any) -> Any:
+        calls.append((url, kwargs["form"]))
+        return {"refresh_token": "refresh-1"} if url == TOKEN_URL else {}
+
+    link = GoogleLink(env, Secrets(), 8765, fetch)
+    assert not link.has_client and not link.changed
+    with pytest.raises(CalendarError, match="client ID"):
+        link.start()
+
+    link.set_client(" id.apps.googleusercontent.com ", "secret")
+    url = link.start()
+    assert "calendar.readonly" in url and "redirect_uri=http%3A%2F%2F127.0.0.1%3A8765" in url
+    link.finish(returned_from(url, code="abc"))
+    assert link.connected and link.changed
+    assert (
+        calls[0][1]["code"] == "abc" and calls[0][1]["client_id"] == "id.apps.googleusercontent.com"
+    )
+    assert env.read_text().splitlines() == [
+        "ADMIN_PIN=1",
+        "GOOGLE_CLIENT_ID=id.apps.googleusercontent.com",
+        "GOOGLE_CLIENT_SECRET=secret",
+        "GOOGLE_REFRESH_TOKEN=refresh-1",
+    ]
+
+    link.disconnect()
+    assert calls[-1] == (REVOKE_URL, {"token": "refresh-1"})
+    assert not link.connected and "GOOGLE_REFRESH_TOKEN" not in env.read_text()
+
+
+@pytest.mark.parametrize(
+    ("answer", "problem"),
+    [
+        ({"error": "access_denied"}, "access_denied"),
+        ({}, "no sign-in code"),
+    ],
+)
+def test_a_bad_pasted_address_is_explained(answer: dict[str, str], problem: str) -> None:
+    sign_in = start_sign_in("id", "secret", 8765)
+    with pytest.raises(CalendarError, match=problem):
+        sign_in.finish(returned_from(sign_in.url, **answer), lambda *_, **__: {})
+
+
+def test_an_address_from_another_sign_in_is_refused() -> None:
+    old, new = start_sign_in("id", "s", 8765), start_sign_in("id", "s", 8765)
+    with pytest.raises(CalendarError, match="different sign-in"):
+        new.finish(returned_from(old.url, code="abc"), lambda *_, **__: {})

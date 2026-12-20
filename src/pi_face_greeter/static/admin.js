@@ -548,12 +548,67 @@ function renderConnectors(connectors) {
       const state = item.querySelector(".connector-state");
       state.textContent = connector.connected ? "Connected" : "Off";
       state.classList.toggle("on", connector.connected);
+      const action = CONNECTOR_ACTIONS[connector.setup];
+      if (action) {
+        const button = document.createElement("button");
+        button.className = `btn small connector-action ${action.style}`;
+        button.textContent = action.label;
+        button.onclick = guard(action.run);
+        item.append(button);
+      }
       return item;
     }),
   );
 }
 
 const ADDRESS_FIELDS = ["street", "city", "state", "zip_code"];
+
+const CONNECTOR_ACTIONS = {
+  client: { label: "Set up", style: "primary", run: () => openGoogle("client") },
+  connect: { label: "Connect", style: "primary", run: () => openGoogle("finish") },
+  connected: { label: "Disconnect", style: "ghost", run: disconnectCalendar },
+};
+
+function applyOwner(data) {
+  renderConnectors(data.connectors);
+  showRestartNeeded(data.restart_needed);
+}
+
+async function openGoogle(step) {
+  $("google-client").hidden = step !== "client";
+  $("google-finish").hidden = step !== "finish";
+  if (step === "finish") {
+    $("google-open").removeAttribute("href");
+    $("google-returned").value = "";
+    const { url } = await api("calendar/connect", { method: "POST" });
+    $("google-open").href = url;
+  } else {
+    $("google-client").reset();
+  }
+  if (!$("google").open) $("google").showModal();
+}
+
+$("google-client").onsubmit = guard(async () => {
+  const form = $("google-client");
+  const body = { client_id: form.elements.client_id.value.trim(), client_secret: form.elements.client_secret.value.trim() };
+  applyOwner(await api("calendar/client", { method: "PUT", body }));
+  await openGoogle("finish");
+});
+
+$("google-change-client").onclick = guard(() => openGoogle("client"));
+
+$("google-finish").onsubmit = guard(async () => {
+  const data = await api("calendar/finish", { method: "POST", body: { url: $("google-returned").value.trim() } });
+  $("google").close();
+  applyOwner(data);
+  toast("Google Calendar connected. Restart to start using it.");
+});
+
+async function disconnectCalendar() {
+  if (!confirm("Disconnect Google Calendar? She'll stop reading your schedule.")) return;
+  applyOwner(await api("calendar", { method: "DELETE" }));
+  toast("Google Calendar disconnected.");
+}
 
 function renderOffice(office) {
   const form = $("office-form");
@@ -662,8 +717,7 @@ async function saveOffice(address) {
   try {
     const data = await api("owner/office", { method: "PUT", body: { address } });
     renderOffice(data.office);
-    renderConnectors(data.connectors);
-    showRestartNeeded(data.restart_needed);
+    applyOwner(data);
     toast(address ? "Office found on the map." : "Office address cleared.");
   } finally {
     buttons.forEach((button) => (button.disabled = false));

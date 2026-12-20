@@ -400,6 +400,22 @@ h3 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 10px; }
 .modal img { display: block; width: 100%; aspect-ratio: 4 / 3; margin: 16px 0 14px; border-radius: 12px; background: #000; }
 .modal p:last-child { margin-top: 8px; min-height: 1.5em; }
 
+.modal.wide { width: min(580px, calc(100% - 32px)); }
+.modal-close { position: absolute; top: 14px; right: 14px; width: 32px; height: 32px; border: none; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+.modal-close:hover { background: var(--raised); color: var(--text); }
+.modal-head { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; padding-right: 32px; }
+.modal-head p { font-size: 13px; }
+.google-step { display: grid; gap: 14px; }
+.step-intro { color: var(--muted); }
+.steps { margin: 0; padding-left: 22px; display: grid; gap: 12px; line-height: 1.55; }
+.steps li::marker { color: var(--accent); font-weight: 700; }
+.steps li > .btn { margin: 2px 0 8px; }
+.steps input { width: 100%; margin-top: 8px; }
+.step-note { display: block; color: var(--muted); font-size: 13px; }
+.form-actions.end { justify-content: flex-end; }
+.spacer { flex: 1; }
+.connector-action { flex: none; }
+
 /* Visits */
 
 .table { width: 100%; border-collapse: collapse; }
