@@ -22,6 +22,7 @@ from pi_face_greeter.audio_out import (
     chunks,
     default_player,
     level,
+    play_paced,
 )
 from pi_face_greeter.config import AudioOutConfig
 from pi_face_greeter.models import VOICES, is_valid
@@ -94,7 +95,7 @@ def test_pipewire_streams_pcm_and_levels(popen: list[tuple[list[str], FakeProces
     assert command[-1] == "-"
     assert not any(arg.startswith("--target") for arg in command)
     assert process.stdin.getvalue() == pcm.astype("<i2").tobytes()
-    assert len(levels) == 6 and levels[-1] == 0.0
+    assert levels[0] > 0 and levels[-1] == 0.0
     assert not process.killed
 
 
@@ -218,3 +219,31 @@ def test_respeller_fixes_whole_words_only() -> None:
     assert respell("Hi, I'm Freyja! freyja's here.") == "Hi, I'm Frayya! Frayya's here."
     assert respell("Freyjas") == "Freyjas"
     assert audio_out.respeller({})("Freyja") == "Freyja"
+
+
+def test_mouth_moves_when_the_sound_is_heard_not_when_it_is_handed_over() -> None:
+    clock = [0.0]
+    pcm = np.concatenate([np.zeros(20, np.int16), tone(0.02), np.zeros(60, np.int16)])
+    written: list[float] = []
+    heard: list[tuple[float, float]] = []
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    done = play_paced(
+        pcm,
+        1000,
+        lambda value: heard.append((round(clock[0], 3), value)),
+        threading.Event(),
+        lambda _: written.append(round(clock[0], 3)),
+        ahead=0.04,
+        delay=0.1,
+        monotonic=lambda: clock[0],
+        sleep=sleep,
+    )
+    assert done
+    assert len(written) == 5 and written[0] == 0.0
+    assert written[-1] >= 0.04, "fed a little ahead, not all at once"
+    assert len(heard) == 5 and 0.1 <= heard[0][0] < 0.12, "nothing shows before the sound starts"
+    [loud] = [t for t, value in heard if value > 0]
+    assert 0.12 <= loud < 0.14, "the loud chunk shows when it plays"

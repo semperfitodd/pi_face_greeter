@@ -26,6 +26,10 @@ LevelCallback = Callable[[float], None]
 CHUNK_SECONDS = 0.02
 LEVEL_GAIN = 4.0
 PLAYBACK_LATENCY = "100ms"
+PLAYBACK_DELAY_SECONDS = 0.15
+"""From writing the first chunk to hearing it: pw-cat starting up plus its buffer."""
+WRITE_AHEAD_SECONDS = 0.3
+"""How far the audio is fed ahead of what's heard, so the speaker never runs dry."""
 CHIME_RATE = 22_050
 
 
@@ -45,6 +49,41 @@ def chunks(pcm: Pcm, rate: int) -> Iterator[Pcm]:
     step = max(1, int(rate * CHUNK_SECONDS))
     for start in range(0, len(pcm), step):
         yield pcm[start : start + step]
+
+
+def play_paced(
+    pcm: Pcm,
+    rate: int,
+    on_level: LevelCallback,
+    stop: threading.Event,
+    write: Callable[[Pcm], None],
+    *,
+    ahead: float,
+    delay: float,
+    monotonic: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bool:
+    """Feeds `write` a little ahead of real time and reports each chunk's loudness when it is
+    heard, `delay` after the first write, so the mouth moves with the voice rather than with
+    how fast the audio can be handed over. Returns False if `stop` interrupted it."""
+    parts = list(chunks(pcm, rate))
+    levels = [level(part) for part in parts]
+    start = monotonic() + delay
+    written, reported = 0, -1
+    while True:
+        if stop.is_set():
+            return False
+        elapsed = monotonic() - start
+        heard = int(elapsed / CHUNK_SECONDS) if elapsed >= 0 else -1
+        if heard >= len(parts):
+            return True
+        if heard >= 0 and heard != reported:
+            on_level(levels[heard])
+            reported = heard
+        while written < len(parts) and written * CHUNK_SECONDS < elapsed + delay + ahead:
+            write(parts[written])
+            written += 1
+        sleep(CHUNK_SECONDS / 2)
 
 
 def chime(rate: int = CHIME_RATE) -> Pcm:
@@ -84,15 +123,19 @@ class PipeWirePlayer(Player):
         command.append("-")
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         assert process.stdin is not None
-        completed = True
+        stdin = process.stdin
+        completed = False
         try:
-            for chunk in chunks(pcm, rate):
-                if stop.is_set():
-                    completed = False
-                    break
-                on_level(level(chunk))
-                process.stdin.write(chunk.astype("<i2").tobytes())
-            process.stdin.close()
+            completed = play_paced(
+                pcm,
+                rate,
+                on_level,
+                stop,
+                lambda chunk: stdin.write(chunk.astype("<i2").tobytes()),
+                ahead=WRITE_AHEAD_SECONDS,
+                delay=PLAYBACK_DELAY_SECONDS,
+            )
+            stdin.close()
         except BrokenPipeError:
             completed = False
         finally:
@@ -118,17 +161,9 @@ class AfplayPlayer(Player):
                 wav.setframerate(rate)
                 wav.writeframes(pcm.astype("<i2").tobytes())
             process = subprocess.Popen(["afplay", str(path)])
-            started = time.monotonic()
-            completed = True
-            for index, chunk in enumerate(chunks(pcm, rate)):
-                if stop.is_set():
-                    completed = False
-                    process.kill()
-                    break
-                on_level(level(chunk))
-                delay = started + (index + 1) * CHUNK_SECONDS - time.monotonic()
-                if delay > 0:
-                    time.sleep(delay)
+            completed = play_paced(pcm, rate, on_level, stop, lambda _: None, ahead=0, delay=0)
+            if not completed:
+                process.kill()
             process.wait()
             on_level(0.0)
         return completed
