@@ -44,7 +44,7 @@ def test_env_file_saves_privately_and_tracks_what_needs_a_restart(tmp_path: Path
     env.set(PIN_KEY, "135790")
     assert not env.changed, "a new PIN applies at once"
     env.set(ANTHROPIC_KEY, GOOD_KEY)
-    assert env.changed and env.hint(ANTHROPIC_KEY) == "…1234"
+    assert env.changed and env.last_four(ANTHROPIC_KEY) == "1234"
     assert path.read_text().splitlines() == ["ADMIN_PIN=135790", f"ANTHROPIC_API_KEY={GOOD_KEY}"]
     assert path.stat().st_mode & 0o777 == 0o600
     env.set(ANTHROPIC_KEY, None)

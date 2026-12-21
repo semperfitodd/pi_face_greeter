@@ -825,7 +825,7 @@ function toggleForm(form, open) {
 function renderKeys(keys) {
   const claude = keys.claude;
   $("claude-key-status").textContent = claude.set
-    ? `Saved, ending ${claude.hint}. She uses it to hold conversations.`
+    ? `Saved, ending in …${claude.last_four}. She uses it to hold conversations.`
     : "Not set yet. She can't hold conversations without it.";
   $("claude-key-edit").textContent = claude.set ? "Replace" : "Add key";
   $("claude-key-remove").hidden = !claude.set;

@@ -308,11 +308,11 @@ def test_admin_manages_the_claude_key_and_pin(client: TestClient, services: Serv
         assert app.get("/api/keys").status_code == 401
         assert app.put("/api/keys/pin", json={"current": PIN, "new": "246810"}).status_code == 401
         login(app)
-        assert app.get("/api/keys").json()["claude"] == {"set": False, "hint": None}
+        assert app.get("/api/keys").json()["claude"] == {"set": False, "last_four": None}
         bad = app.put("/api/keys/claude", json={"key": "sk-ant-nope"})
         assert bad.status_code == 422 and "didn't accept" in bad.json()["detail"]
         saved = app.put("/api/keys/claude", json={"key": good}).json()
-        assert saved["claude"] == {"set": True, "hint": "…1234"} and saved["restart_needed"]
+        assert saved["claude"] == {"set": True, "last_four": "1234"} and saved["restart_needed"]
         assert good not in app.get("/api/keys").text, "the key never goes back to the browser"
         assert app.delete("/api/keys/claude").json()["claude"]["set"] is False
 

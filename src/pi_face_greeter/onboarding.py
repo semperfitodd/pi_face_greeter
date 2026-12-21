@@ -51,7 +51,7 @@ def add_claude_key(
     env: EnvFile, ask: Ask, ask_secret: Ask, say: Say, check: Callable[[str], str]
 ) -> None:
     if env.get(ANTHROPIC_KEY):
-        say(f"A Claude API key is set (ending {env.hint(ANTHROPIC_KEY)}).")
+        say(f"A Claude API key is set (ending in {env.last_four(ANTHROPIC_KEY)}).")
         if not confirm(ask, "Replace it?"):
             return
     say(f"Freyja talks using Claude. Create an API key at {CLAUDE_KEYS_URL}")

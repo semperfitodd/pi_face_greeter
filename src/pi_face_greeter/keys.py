@@ -67,9 +67,9 @@ class EnvFile:
         """Whether a key the robot reads at startup changed since it started."""
         return any(self._values[k] != self._running[k] for k in KEYS if k not in LIVE_KEYS)
 
-    def hint(self, key: str) -> str | None:
+    def last_four(self, key: str) -> str | None:
         value = self._values[key]
-        return f"…{value[-4:]}" if value else None
+        return value[-4:] if value else None
 
 
 def check_pin(pin: str) -> str:

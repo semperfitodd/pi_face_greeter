@@ -431,7 +431,10 @@ def create_app(services: Services) -> FastAPI:
 
     def keys_json() -> dict[str, Any]:
         return {
-            "claude": {"set": bool(env.get(ANTHROPIC_KEY)), "hint": env.hint(ANTHROPIC_KEY)},
+            "claude": {
+                "set": bool(env.get(ANTHROPIC_KEY)),
+                "last_four": env.last_four(ANTHROPIC_KEY),
+            },
             "claude_keys_url": CLAUDE_KEYS_URL,
             "pin_lengths": [PIN_LENGTHS.start, PIN_LENGTHS.stop - 1],
             "restart_needed": restart_needed(),
