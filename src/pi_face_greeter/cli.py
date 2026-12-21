@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import getpass
 import logging
 import sys
 import threading
@@ -21,20 +22,21 @@ from pi_face_greeter.audio_in import (
 from pi_face_greeter.audio_out import AudioOutError, build_speaker
 from pi_face_greeter.brain import build_brain, build_context
 from pi_face_greeter.camera import CameraError, Image, encode_jpeg, open_camera
-from pi_face_greeter.config import Config, ConfigError, load_config
+from pi_face_greeter.config import ENV_FILENAME, Config, ConfigError, load_config
 from pi_face_greeter.enrollment import EnrollmentError, Progress, camera_frames, enroll, photo_path
 from pi_face_greeter.fetch import HttpError
 from pi_face_greeter.gcal import (
     DAYS,
-    REFRESH_TOKEN_KEY,
     CalendarError,
     authorize,
     build_calendar,
-    set_env_value,
 )
+from pi_face_greeter.keys import GOOGLE_REFRESH_TOKEN_KEY, EnvFile, set_env_value
 from pi_face_greeter.models import ModelError, ensure_model, models_dir, required_models
+from pi_face_greeter.onboarding import run as run_setup
 from pi_face_greeter.orchestrator import greeting_notes, run_robot
 from pi_face_greeter.store import DB_FILENAME, Store, StoreError
+from pi_face_greeter.system import local_ip
 from pi_face_greeter.tools import conversation_tools, owner_tools, public_tools
 from pi_face_greeter.vision import (
     EMBEDDING_MODEL_ID,
@@ -394,6 +396,22 @@ def _test_info(_: argparse.Namespace, config: Config) -> int:
     return status
 
 
+def _setup(_: argparse.Namespace, config: Config) -> int:
+    admin_url = f"http://{local_ip() or 'this-pi'}:{config.web.port}/admin"
+    try:
+        run_setup(
+            EnvFile(config.root / ENV_FILENAME, config.secrets),
+            input,
+            getpass.getpass,
+            print,
+            admin_url,
+        )
+    except (EOFError, KeyboardInterrupt):
+        print("\nStopped. Run `pgf setup` again any time.")
+        return 1
+    return 0
+
+
 def _calendar_auth(_: argparse.Namespace, config: Config) -> int:
     keys = config.secrets
     if not (keys.google_client_id and keys.google_client_secret):
@@ -411,7 +429,7 @@ def _calendar_auth(_: argparse.Namespace, config: Config) -> int:
     except (CalendarError, HttpError, OSError) as exc:
         print(f"Calendar sign-in failed: {exc}", file=sys.stderr)
         return 1
-    set_env_value(config.root / ".env", REFRESH_TOKEN_KEY, token)
+    set_env_value(config.root / ENV_FILENAME, GOOGLE_REFRESH_TOKEN_KEY, token)
     print("Saved. Check it with `pgf test-info`, then restart the service.")
     return 0
 
@@ -475,6 +493,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     info = commands.add_parser("test-info", help="print the weather and calendar tool output")
     info.set_defaults(handler=_test_info)
+
+    commands.add_parser(
+        "setup", help="first-run questions: admin PIN and Claude API key"
+    ).set_defaults(handler=_setup)
 
     auth = commands.add_parser("calendar-auth", help="sign in to Google Calendar (read-only)")
     auth.set_defaults(handler=_calendar_auth)

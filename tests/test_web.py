@@ -13,6 +13,7 @@ from pi_face_greeter.enrollment import photo_path
 from pi_face_greeter.events import EventBus
 from pi_face_greeter.gcal import TOKEN_URL, GoogleLink
 from pi_face_greeter.geocode import AddressNotFoundError, Place
+from pi_face_greeter.keys import EnvFile, KeyProblem
 from pi_face_greeter.store import Store
 from pi_face_greeter.web import MAX_LOGIN_FAILURES, Services, Sessions, create_app
 
@@ -259,8 +260,7 @@ def test_admin_connects_google_calendar(
     client: TestClient, services: Services, tmp_path: Path
 ) -> None:
     services.google = GoogleLink(
-        tmp_path / ".env",
-        Secrets(),
+        EnvFile(tmp_path / ".env", Secrets()),
         8765,
         lambda url, **_: {"refresh_token": "r"} if url == TOKEN_URL else {},
     )
@@ -284,3 +284,59 @@ def test_admin_connects_google_calendar(
         assert connected["connectors"][1]["setup"] == "connected" and connected["restart_needed"]
         assert app.get("/api/robot").json()["calendar"] is True
         assert app.delete("/api/calendar").json()["connectors"][1]["setup"] == "connect"
+
+
+def test_changing_the_pin_logs_out_every_other_session() -> None:
+    sessions = Sessions(PIN)
+    mine, other = sessions.login(PIN, now=0.0), sessions.login(PIN, now=0.0)
+    assert not sessions.change_pin("wrong", "246810", keep=mine, now=1.0)
+    assert sessions.change_pin(PIN, "246810", keep=mine, now=1.0)
+    assert sessions.valid(mine, now=2.0) and not sessions.valid(other, now=2.0)
+    assert sessions.login(PIN, now=3.0) is None and sessions.login("246810", now=3.0)
+
+
+def test_admin_manages_the_claude_key_and_pin(client: TestClient, services: Services) -> None:
+    good = "sk-ant-api03-good-key-1234"
+
+    def check(key: str) -> str:
+        if key.strip() != good:
+            raise KeyProblem("Anthropic didn't accept that key.")
+        return key.strip()
+
+    services.check_claude_key = check
+    with TestClient(create_app(services)) as app:
+        assert app.get("/api/keys").status_code == 401
+        assert app.put("/api/keys/pin", json={"current": PIN, "new": "246810"}).status_code == 401
+        login(app)
+        assert app.get("/api/keys").json()["claude"] == {"set": False, "hint": None}
+        bad = app.put("/api/keys/claude", json={"key": "sk-ant-nope"})
+        assert bad.status_code == 422 and "didn't accept" in bad.json()["detail"]
+        saved = app.put("/api/keys/claude", json={"key": good}).json()
+        assert saved["claude"] == {"set": True, "hint": "…1234"} and saved["restart_needed"]
+        assert good not in app.get("/api/keys").text, "the key never goes back to the browser"
+        assert app.delete("/api/keys/claude").json()["claude"]["set"] is False
+
+        weak = app.put("/api/keys/pin", json={"current": PIN, "new": "12"})
+        assert weak.status_code == 422
+        wrong = app.put("/api/keys/pin", json={"current": "0000", "new": "246810"})
+        assert wrong.status_code == 403
+        assert app.put("/api/keys/pin", json={"current": PIN, "new": "246810"}).status_code == 200
+        assert app.get("/api/keys").status_code == 200, "this session stays logged in"
+        assert app.post("/api/login", json={"pin": PIN}).status_code == 401
+        assert app.post("/api/login", json={"pin": "246810"}).status_code == 204
+
+
+def test_setup_checklist(client: TestClient, services: Services) -> None:
+    login(client)
+    items = {item["id"]: item["done"] for item in client.get("/api/setup").json()}
+    assert items == {
+        "claude": False,
+        "owner": False,
+        "office": False,
+        "calendar": False,
+        "people": False,
+    }
+    services.store.set_owner(services.store.add_person("Todd").id)
+    services.store.add_person("Kai")
+    items = {item["id"]: item["done"] for item in client.get("/api/setup").json()}
+    assert items["owner"] and items["people"] and not items["claude"]

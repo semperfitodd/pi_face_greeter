@@ -26,10 +26,10 @@ from pi_face_greeter.gcal import (
     build_calendar,
     parse_event,
     pkce_pair,
-    set_env_value,
     start_sign_in,
 )
 from pi_face_greeter.geocode import AddressNotFoundError, Place, locate
+from pi_face_greeter.keys import EnvFile, set_env_value
 from pi_face_greeter.orchestrator import greeting_notes
 from pi_face_greeter.store import Person
 from pi_face_greeter.tools import Toolbox, owner_tools, public_tools
@@ -276,8 +276,8 @@ def test_google_link_connects_from_a_pasted_address_and_disconnects(tmp_path: Pa
         calls.append((url, kwargs["form"]))
         return {"refresh_token": "refresh-1"} if url == TOKEN_URL else {}
 
-    link = GoogleLink(env, Secrets(), 8765, fetch)
-    assert not link.has_client and not link.changed
+    link = GoogleLink(EnvFile(env, Secrets()), 8765, fetch)
+    assert not link.has_client and not link.env.changed
     with pytest.raises(CalendarError, match="client ID"):
         link.start()
 
@@ -285,7 +285,7 @@ def test_google_link_connects_from_a_pasted_address_and_disconnects(tmp_path: Pa
     url = link.start()
     assert "calendar.readonly" in url and "redirect_uri=http%3A%2F%2F127.0.0.1%3A8765" in url
     link.finish(returned_from(url, code="abc"))
-    assert link.connected and link.changed
+    assert link.connected and link.env.changed
     assert (
         calls[0][1]["code"] == "abc" and calls[0][1]["client_id"] == "id.apps.googleusercontent.com"
     )

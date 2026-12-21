@@ -170,7 +170,7 @@ async function openPage() {
   $("savebar").hidden = page !== "settings" || !Object.keys(edits).length;
   switch (page) {
     case "status":
-      await Promise.all([every(STATUS_POLL_MS, loadSystem), quietly(loadRobot)()]);
+      await Promise.all([every(STATUS_POLL_MS, loadSystem), quietly(loadRobot)(), quietly(loadSetup)()]);
       break;
     case "live":
       $("camera").src = `/api/camera.mjpg?t=${Date.now()}`;
@@ -189,7 +189,7 @@ async function openPage() {
       await every(LOGS_POLL_MS, loadLogs);
       break;
     case "settings":
-      await Promise.all([loadVolume(), loadSettings()]);
+      await Promise.all([loadKeys(), loadVolume(), loadSettings()]);
       break;
   }
 }
@@ -778,6 +778,103 @@ async function loadLogs() {
 
 $("errors-only").onchange = guard(loadLogs);
 
+// Setup checklist
+
+async function loadSetup() {
+  const items = await api("setup");
+  const required = items.filter((item) => !item.optional);
+  const done = items.filter((item) => item.done).length;
+  $("setup-card").hidden = required.every((item) => item.done);
+  $("setup-progress").textContent = `${done} of ${items.length} done`;
+  $("setup-bar").style.width = `${(100 * done) / items.length}%`;
+  $("checklist").replaceChildren(
+    ...items.map((item) => {
+      const row = document.createElement("li");
+      row.classList.toggle("done", item.done);
+      row.innerHTML = `
+        <span class="check-mark"><svg class="icon"><use href="#i-check"/></svg></span>
+        <div class="check-text"><div class="check-label"><span></span></div><div class="check-why"></div></div>`;
+      row.querySelector(".check-label span").textContent = item.label;
+      if (item.optional) {
+        const tag = document.createElement("span");
+        tag.className = "tag public";
+        tag.textContent = "Optional";
+        row.querySelector(".check-label").append(tag);
+      }
+      row.querySelector(".check-why").textContent = item.why;
+      if (!item.done) {
+        const link = document.createElement("a");
+        link.className = "btn small";
+        link.href = item.href;
+        link.textContent = "Set up";
+        row.append(link);
+      }
+      return row;
+    }),
+  );
+}
+
+// Keys and security
+
+function toggleForm(form, open) {
+  form.hidden = !open;
+  form.reset();
+  if (open) form.querySelector("input").focus();
+}
+
+function renderKeys(keys) {
+  const claude = keys.claude;
+  $("claude-key-status").textContent = claude.set
+    ? `Saved, ending ${claude.hint}. She uses it to hold conversations.`
+    : "Not set yet. She can't hold conversations without it.";
+  $("claude-key-edit").textContent = claude.set ? "Replace" : "Add key";
+  $("claude-key-remove").hidden = !claude.set;
+  $("claude-keys-link").href = keys.claude_keys_url;
+  $("pin-rule").textContent = `${keys.pin_lengths[0]} to ${keys.pin_lengths[1]} digits. Other devices are logged out.`;
+  showRestartNeeded(keys.restart_needed);
+}
+
+async function loadKeys() {
+  renderKeys(await api("keys"));
+}
+
+for (const form of [$("claude-key-form"), $("pin-form")]) {
+  form.querySelector("[data-cancel]").onclick = () => toggleForm(form, false);
+}
+
+$("claude-key-edit").onclick = () => toggleForm($("claude-key-form"), true);
+$("pin-edit").onclick = () => toggleForm($("pin-form"), true);
+
+$("claude-key-form").onsubmit = guard(async () => {
+  const form = $("claude-key-form");
+  const button = form.querySelector(".btn.primary");
+  button.disabled = true;
+  button.textContent = "Checking…";
+  try {
+    renderKeys(await api("keys/claude", { method: "PUT", body: { key: form.elements.key.value } }));
+    toggleForm(form, false);
+    toast("The key works and is saved. Restart to start using it.");
+  } finally {
+    button.disabled = false;
+    button.textContent = "Check and save";
+  }
+});
+
+$("claude-key-remove").onclick = guard(async () => {
+  if (!confirm("Remove the Claude API key? She won't be able to hold conversations after a restart.")) return;
+  renderKeys(await api("keys/claude", { method: "DELETE" }));
+  toast("Claude API key removed.");
+});
+
+$("pin-form").onsubmit = guard(async () => {
+  const form = $("pin-form");
+  if (form.elements.new.value !== form.elements.again.value) throw new Error("The new PINs don't match.");
+  const body = { current: form.elements.current.value, new: form.elements.new.value };
+  renderKeys(await api("keys/pin", { method: "PUT", body }));
+  toggleForm(form, false);
+  toast("PIN changed. Other devices were logged out.");
+});
+
 // Settings
 
 async function loadVolume() {
@@ -953,7 +1050,7 @@ $("logout").onclick = guard(async () => {
 
 (async () => {
   const session = await api("session");
-  if (!session.enabled) showLogin("Set ADMIN_PIN in .env and restart to enable admin.");
+  if (!session.enabled) showLogin("No admin PIN yet. On the Pi, run pgf setup to create one.");
   else if (session.logged_in) await showApp();
   else showLogin();
 })();

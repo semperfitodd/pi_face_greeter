@@ -43,9 +43,8 @@ uv sync --locked
 echo "==> Local config"
 if [[ ! -f .env ]]; then
   cp .env.example .env
-  chmod 600 .env
-  echo "    Created .env: add ANTHROPIC_API_KEY and ADMIN_PIN."
 fi
+chmod 600 .env
 if [[ ! -f config/config.yaml ]]; then
   cp config/config.yaml.example config/config.yaml
 fi
@@ -69,6 +68,13 @@ if [[ ! -f $nm_conf ]]; then
 fi
 if [[ -e /sys/class/net/wlan0 ]]; then
   sudo iw dev wlan0 set power_save off
+fi
+
+echo "==> Setup questions"
+if [[ -t 0 && -t 1 ]]; then
+  .venv/bin/pgf setup || echo "    Setup stopped. Run .venv/bin/pgf setup any time to finish it."
+else
+  echo "    Not running in a terminal, so skipped. Run .venv/bin/pgf setup to choose the admin PIN."
 fi
 
 echo "==> Service"
@@ -104,7 +110,8 @@ if $remove_ollama; then
   sudo systemctl daemon-reload
 fi
 
+address="$(hostname -I | awk '{print $1}')"
 echo
-echo "Done. Face page: http://$(hostname -I | awk '{print $1}'):$port  Admin: /admin"
+echo "Done. Face page: http://$address:$port  Admin: http://$address:$port/admin"
 echo "Logs: journalctl --user-unit pi-face-greeter -f"
 echo "The kiosk starts at the next desktop login (or reboot)."

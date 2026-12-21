@@ -29,6 +29,16 @@ from pi_face_greeter.events import EventBus
 from pi_face_greeter.fetch import HttpError
 from pi_face_greeter.gcal import CalendarError, GoogleLink
 from pi_face_greeter.geocode import AddressNotFoundError, Place, locate
+from pi_face_greeter.keys import (
+    ANTHROPIC_KEY,
+    CLAUDE_KEYS_URL,
+    PIN_KEY,
+    PIN_LENGTHS,
+    EnvFile,
+    KeyProblem,
+    check_claude_key,
+    check_pin,
+)
 from pi_face_greeter.settings import SettingsError, SettingsFile
 from pi_face_greeter.store import DuplicateNameError, Person, Store, UnknownPersonError
 from pi_face_greeter.system import SystemMonitor, recent_logs, restart_service
@@ -60,21 +70,39 @@ class Sessions:
     def enabled(self) -> bool:
         return bool(self._pin)
 
+    def _check(self, pin: str, now: float) -> bool:
+        """Compares in constant time; too many wrong PINs lock everyone out for a minute."""
+        if not self._pin or now < self._locked_until:
+            return False
+        if not hmac.compare_digest(pin.encode(), self._pin.encode()):
+            self._failures += 1
+            if self._failures >= MAX_LOGIN_FAILURES:
+                self._failures = 0
+                self._locked_until = now + LOCKOUT_SECONDS
+            return False
+        self._failures = 0
+        return True
+
     def login(self, pin: str, now: float | None = None) -> str | None:
         now = time.monotonic() if now is None else now
         with self._lock:
-            if not self._pin or now < self._locked_until:
+            if not self._check(pin, now):
                 return None
-            if not hmac.compare_digest(pin.encode(), self._pin.encode()):
-                self._failures += 1
-                if self._failures >= MAX_LOGIN_FAILURES:
-                    self._failures = 0
-                    self._locked_until = now + LOCKOUT_SECONDS
-                return None
-            self._failures = 0
             token = secrets.token_urlsafe(32)
             self._sessions[token] = now + SESSION_SECONDS
             return token
+
+    def change_pin(
+        self, current: str, new: str, keep: str | None, now: float | None = None
+    ) -> bool:
+        """Every other session is logged out, so an old PIN's sessions can't linger."""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            if not self._check(current, now):
+                return False
+            self._pin = new
+            self._sessions = {t: e for t, e in self._sessions.items() if t == keep}
+            return True
 
     def valid(self, token: str | None, now: float | None = None) -> bool:
         now = time.monotonic() if now is None else now
@@ -103,6 +131,7 @@ class Services:
     on_people_changed: Callable[[], None] = field(default=lambda: None)
     volume: Volume | None = None
     locate: Callable[[StreetAddress], Place] = locate
+    check_claude_key: Callable[[str], str] = check_claude_key
     google: GoogleLink | None = None
     """Built from the config's .env when not given."""
 
@@ -128,6 +157,15 @@ class OfficeAddress(BaseModel):
 class GoogleClient(BaseModel):
     client_id: str = Field(min_length=10, max_length=300)
     client_secret: str = Field(min_length=5, max_length=300)
+
+
+class ClaudeKey(BaseModel):
+    key: str = Field(min_length=1, max_length=300)
+
+
+class PinChange(BaseModel):
+    current: str = Field(max_length=64)
+    new: str = Field(max_length=64)
 
 
 class ReturnedAddress(BaseModel):
@@ -209,10 +247,10 @@ def create_app(services: Services) -> FastAPI:
     sessions = Sessions(pin.get_secret_value() if pin else None)
     store, data_path = services.store, services.config.data_path
     google = services.google or GoogleLink(
-        services.config.root / ENV_FILENAME,
-        services.config.secrets,
+        EnvFile(services.config.root / ENV_FILENAME, services.config.secrets),
         services.config.calendar.auth_port,
     )
+    env = google.env
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -274,7 +312,7 @@ def create_app(services: Services) -> FastAPI:
     @app.post("/api/login", status_code=204)
     def login(body: Login, response: Response) -> None:
         if not sessions.enabled:
-            raise HTTPException(503, "Set ADMIN_PIN in .env to enable the admin pages")
+            raise HTTPException(503, "Run `pgf setup` on the Pi to create an admin PIN")
         token = sessions.login(body.pin)
         if token is None:
             raise HTTPException(401, "Wrong PIN (or too many tries; wait a minute)")
@@ -360,7 +398,7 @@ def create_app(services: Services) -> FastAPI:
                 },
                 calendar_json(),
             ],
-            "restart_needed": settings_file.describe()["restart_needed"] or google.changed,
+            "restart_needed": restart_needed(),
         }
 
     @app.get("/api/owner", dependencies=[Admin])
@@ -387,6 +425,96 @@ def create_app(services: Services) -> FastAPI:
                 raise HTTPException(502, f"The address lookup failed: {exc}") from exc
         settings_file.set_office(address, place)
         return owner_json()
+
+    def restart_needed() -> bool:
+        return bool(settings_file.describe()["restart_needed"] or env.changed)
+
+    def keys_json() -> dict[str, Any]:
+        return {
+            "claude": {"set": bool(env.get(ANTHROPIC_KEY)), "hint": env.hint(ANTHROPIC_KEY)},
+            "claude_keys_url": CLAUDE_KEYS_URL,
+            "pin_lengths": [PIN_LENGTHS.start, PIN_LENGTHS.stop - 1],
+            "restart_needed": restart_needed(),
+        }
+
+    @app.get("/api/keys", dependencies=[Admin])
+    def keys() -> dict[str, Any]:
+        return keys_json()
+
+    @app.put("/api/keys/claude", dependencies=[Admin])
+    def set_claude_key(body: ClaudeKey) -> dict[str, Any]:
+        try:
+            env.set(ANTHROPIC_KEY, services.check_claude_key(body.key))
+        except KeyProblem as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return keys_json()
+
+    @app.delete("/api/keys/claude", dependencies=[Admin])
+    def remove_claude_key() -> dict[str, Any]:
+        env.set(ANTHROPIC_KEY, None)
+        return keys_json()
+
+    @app.put("/api/keys/pin")
+    def change_pin(
+        body: PinChange, pgf_session: Annotated[str | None, Cookie()] = None
+    ) -> dict[str, Any]:
+        if not sessions.valid(pgf_session):
+            raise HTTPException(401, "Log in first")
+        try:
+            new = check_pin(body.new)
+        except KeyProblem as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if not sessions.change_pin(body.current, new, keep=pgf_session):
+            raise HTTPException(403, "That isn't the current PIN")
+        env.set(PIN_KEY, new)
+        return keys_json()
+
+    @app.get("/api/setup", dependencies=[Admin])
+    def setup() -> list[dict[str, Any]]:
+        office = settings_file.effective().office
+        people = store.list_people()
+        return [
+            {
+                "id": "claude",
+                "optional": False,
+                "label": "Add your Claude API key",
+                "why": "She needs it to hold conversations.",
+                "href": "#settings",
+                "done": bool(env.get(ANTHROPIC_KEY)),
+            },
+            {
+                "id": "owner",
+                "optional": False,
+                "label": "Tell her who owns the office",
+                "why": "The owner's face unlocks private things like the calendar.",
+                "href": "#owner",
+                "done": store.owner() is not None,
+            },
+            {
+                "id": "office",
+                "optional": False,
+                "label": "Add the office address",
+                "why": "For local weather.",
+                "href": "#owner",
+                "done": office.located,
+            },
+            {
+                "id": "calendar",
+                "optional": True,
+                "label": "Connect Google Calendar",
+                "why": "So she can tell the owner what's next.",
+                "href": "#owner",
+                "done": google.connected,
+            },
+            {
+                "id": "people",
+                "optional": True,
+                "label": "Add family and friends",
+                "why": "So she greets them by name.",
+                "href": "#people",
+                "done": any(not p.owner for p in people),
+            },
+        ]
 
     @app.put("/api/calendar/client", dependencies=[Admin])
     def set_google_client(body: GoogleClient) -> dict[str, Any]:

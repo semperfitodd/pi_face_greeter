@@ -416,6 +416,25 @@ h3 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 10px; }
 .spacer { flex: 1; }
 .connector-action { flex: none; }
 
+/* Setup checklist and keys */
+
+#setup-card { border-color: rgba(90, 169, 255, 0.35); background: linear-gradient(180deg, rgba(90, 169, 255, 0.07), transparent 70%), var(--panel); }
+#setup-card .meter { margin: -4px 0 14px; }
+.checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.checklist li { display: flex; align-items: center; gap: 14px; padding: 10px 4px; border-top: 1px solid var(--line-soft); }
+.checklist li:first-child { border-top: none; }
+.check-mark { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 50%; border: 2px solid var(--line); color: transparent; }
+.checklist li.done .check-mark { background: var(--ok); border-color: var(--ok); color: #03170f; }
+.check-mark .icon { width: 15px; height: 15px; stroke-width: 3; }
+.check-text { flex: 1; min-width: 0; }
+.check-label { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.checklist li.done .check-label { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--faint); }
+.check-why { color: var(--muted); font-size: 13px; }
+.setting-form { padding: 0 20px 18px; display: grid; gap: 12px; }
+.setting-form .inline-form input { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.pin-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+code { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; padding: 1px 6px; border-radius: 6px; background: var(--raised); color: var(--text); }
+
 /* Visits */
 
 .table { width: 100%; border-collapse: collapse; }
@@ -514,6 +533,8 @@ h3 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 10px; }
   .owner-card { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 14px; align-items: start; }
   .owner-card .person-actions { grid-column: 1 / -1; }
   .setup { grid-template-columns: 1fr; }
+  .pin-fields { grid-template-columns: 1fr; }
+  .setting-form { padding: 0 16px 16px; }
   .address-form { grid-template-columns: 1fr 1fr; }
   .field.city { grid-column: 1 / -1; }
   .form-actions { flex-wrap: wrap; }

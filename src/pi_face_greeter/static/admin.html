@@ -32,6 +32,8 @@
     <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/></symbol>
     <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.8-8.8M16 7l3 3M18 5l2 2"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17.5v.5"/></symbol>
   </svg>
@@ -102,6 +104,14 @@
         </div>
 
         <section id="page-status" class="page">
+          <article class="panel" id="setup-card" hidden>
+            <div class="panel-head">
+              <h2>Finish setting up</h2>
+              <span class="muted" id="setup-progress"></span>
+            </div>
+            <div class="meter"><span id="setup-bar"></span></div>
+            <ol class="checklist" id="checklist"></ol>
+          </article>
           <div id="alerts"></div>
           <div class="stats">
             <article class="panel stat"><div class="stat-head"><svg class="icon"><use href="#i-thermo"/></svg>Temperature</div><p class="stat-value" id="temp">–</p><p class="stat-sub" id="fan"></p></article>
@@ -250,6 +260,56 @@
         </section>
 
         <section id="page-settings" class="page">
+          <article class="panel settings-group" id="keys-panel">
+            <h2>Keys &amp; security</h2>
+            <div class="setting">
+              <div class="setting-text">
+                <div class="setting-label"><svg class="icon"><use href="#i-key"/></svg>Claude API key</div>
+                <div class="setting-help" id="claude-key-status"></div>
+              </div>
+              <div class="setting-control">
+                <button type="button" class="btn ghost small" id="claude-key-remove" hidden>Remove</button>
+                <button type="button" class="btn small" id="claude-key-edit">Add key</button>
+              </div>
+            </div>
+            <form id="claude-key-form" class="setting-form" hidden>
+              <p class="setting-help">Create a key in the <a id="claude-keys-link" target="_blank" rel="noopener">Anthropic Console</a> and paste it here. It's checked with Anthropic before it's saved, stays on the Pi, and is never shown again.</p>
+              <div class="inline-form tight">
+                <input name="key" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false" required>
+                <button type="button" class="btn ghost" data-cancel>Cancel</button>
+                <button class="btn primary">Check and save</button>
+              </div>
+            </form>
+            <div class="setting">
+              <div class="setting-text">
+                <div class="setting-label"><svg class="icon"><use href="#i-shield"/></svg>Admin PIN</div>
+                <div class="setting-help">Protects this admin page. Forgot it? Run <code>pgf setup</code> on the Pi.</div>
+              </div>
+              <div class="setting-control">
+                <button type="button" class="btn small" id="pin-edit">Change PIN</button>
+              </div>
+            </div>
+            <form id="pin-form" class="setting-form" hidden>
+              <div class="pin-fields">
+                <label class="field">Current PIN<input name="current" type="password" inputmode="numeric" autocomplete="current-password" required></label>
+                <label class="field">New PIN<input name="new" type="password" inputmode="numeric" autocomplete="new-password" required></label>
+                <label class="field">New PIN again<input name="again" type="password" inputmode="numeric" autocomplete="new-password" required></label>
+              </div>
+              <div class="form-actions">
+                <p class="field-note" id="pin-rule"></p>
+                <button type="button" class="btn ghost small" data-cancel>Cancel</button>
+                <button class="btn primary small">Change PIN</button>
+              </div>
+            </form>
+            <div class="setting">
+              <div class="setting-text">
+                <div class="setting-label"><svg class="icon"><use href="#i-calendar"/></svg>Google Calendar</div>
+                <div class="setting-help">Connected and managed on the Owner page.</div>
+              </div>
+              <div class="setting-control"><a class="btn ghost small" href="#owner">Open Owner</a></div>
+            </div>
+          </article>
+
           <article class="panel" id="volume-card" hidden>
             <div class="setting">
               <div class="setting-text">
@@ -263,7 +323,6 @@
             </div>
           </article>
           <form id="settings-form"></form>
-          <p class="muted fine">The Claude API key and admin PIN live in the .env file on the Pi and can't be changed here.</p>
         </section>
       </main>
     </div>

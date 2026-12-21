@@ -1,5 +1,5 @@
-"""Read-only Google Calendar for the owner, plus the one-time loopback sign-in that stores a
-refresh token in `.env`."""
+"""Read-only Google Calendar for the owner, and the Google sign-in that stores its access in
+`.env`."""
 
 import base64
 import hashlib
@@ -11,13 +11,16 @@ import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from pathlib import Path
 from typing import Any
 
-from pydantic import SecretStr
-
-from pi_face_greeter.config import CalendarConfig, Config, Secrets
+from pi_face_greeter.config import CalendarConfig, Config
 from pi_face_greeter.fetch import HttpError, request_json
+from pi_face_greeter.keys import (
+    GOOGLE_CLIENT_ID_KEY,
+    GOOGLE_CLIENT_SECRET_KEY,
+    GOOGLE_REFRESH_TOKEN_KEY,
+    EnvFile,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -26,9 +29,6 @@ AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/{calendar}/events"
-CLIENT_ID_KEY = "GOOGLE_CLIENT_ID"
-CLIENT_SECRET_KEY = "GOOGLE_CLIENT_SECRET"
-REFRESH_TOKEN_KEY = "GOOGLE_REFRESH_TOKEN"
 MAX_EVENTS = 15
 TOKEN_EARLY_SECONDS = 60
 DAYS = ("today", "tomorrow")
@@ -124,16 +124,6 @@ class Calendar:
         """The next timed event later today, for the morning greeting."""
         upcoming = [e for e in self.day("today", now) if e.start and e.start > now]
         return upcoming[0] if upcoming else None
-
-
-def set_env_value(path: Path, key: str, value: str | None) -> None:
-    """Sets one key in the .env file, or removes it when value is None."""
-    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-    lines = [line for line in lines if not line.startswith(f"{key}=")]
-    if value is not None:
-        lines.append(f"{key}={value}")
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    path.chmod(0o600)
 
 
 def pkce_pair() -> tuple[str, str]:
@@ -247,69 +237,57 @@ def revoke(token: str, fetch: Fetch = request_json) -> None:
     fetch(REVOKE_URL, form={"token": token})
 
 
-def _value(secret: SecretStr | None) -> str | None:
-    return secret.get_secret_value() if secret else None
-
-
 class GoogleLink:
     """The Google sign-in client and calendar access kept in `.env`, managed from the admin page.
 
     The robot reads them at startup, so a change here takes effect after a restart.
     """
 
-    def __init__(self, env_path: Path, keys: Secrets, port: int, fetch: Fetch = request_json):
-        self._env = env_path
+    def __init__(self, env: EnvFile, port: int, fetch: Fetch = request_json) -> None:
+        self.env = env
         self._port = port
         self._fetch = fetch
-        self.client_id = _value(keys.google_client_id)
-        self.client_secret = _value(keys.google_client_secret)
-        self.refresh_token = _value(keys.google_refresh_token)
-        self._running = (self.client_id, self.client_secret, self.refresh_token)
         self._sign_in: SignIn | None = None
 
     @property
     def has_client(self) -> bool:
-        return bool(self.client_id and self.client_secret)
+        return bool(self.env.get(GOOGLE_CLIENT_ID_KEY) and self.env.get(GOOGLE_CLIENT_SECRET_KEY))
 
     @property
     def connected(self) -> bool:
-        return self.has_client and bool(self.refresh_token)
-
-    @property
-    def changed(self) -> bool:
-        return (self.client_id, self.client_secret, self.refresh_token) != self._running
+        return self.has_client and bool(self.env.get(GOOGLE_REFRESH_TOKEN_KEY))
 
     def set_client(self, client_id: str, client_secret: str) -> None:
         """A new client can't use the old client's access, so that is dropped."""
-        self.client_id, self.client_secret = client_id.strip(), client_secret.strip()
-        set_env_value(self._env, CLIENT_ID_KEY, self.client_id)
-        set_env_value(self._env, CLIENT_SECRET_KEY, self.client_secret)
-        self._forget_access()
+        self.env.set(GOOGLE_CLIENT_ID_KEY, client_id.strip())
+        self.env.set(GOOGLE_CLIENT_SECRET_KEY, client_secret.strip())
+        self.env.set(GOOGLE_REFRESH_TOKEN_KEY, None)
 
     def start(self) -> str:
-        if not (self.client_id and self.client_secret):
+        client_id, client_secret = (
+            self.env.get(GOOGLE_CLIENT_ID_KEY),
+            self.env.get(GOOGLE_CLIENT_SECRET_KEY),
+        )
+        if not (client_id and client_secret):
             raise CalendarError("Add the Google client ID and secret first.")
-        self._sign_in = start_sign_in(self.client_id, self.client_secret, self._port)
+        self._sign_in = start_sign_in(client_id, client_secret, self._port)
         return self._sign_in.url
 
     def finish(self, returned: str) -> None:
         if self._sign_in is None:
             raise CalendarError("Press Connect first.")
-        self.refresh_token = self._sign_in.finish(returned, self._fetch)
+        token = self._sign_in.finish(returned, self._fetch)
         self._sign_in = None
-        set_env_value(self._env, REFRESH_TOKEN_KEY, self.refresh_token)
+        self.env.set(GOOGLE_REFRESH_TOKEN_KEY, token)
 
     def disconnect(self) -> None:
-        if self.refresh_token:
+        token = self.env.get(GOOGLE_REFRESH_TOKEN_KEY)
+        if token:
             try:
-                revoke(self.refresh_token, self._fetch)
+                revoke(token, self._fetch)
             except HttpError as exc:
                 logger.warning("Couldn't revoke Google access, removing it anyway: %s", exc)
-        self._forget_access()
-
-    def _forget_access(self) -> None:
-        self.refresh_token = None
-        set_env_value(self._env, REFRESH_TOKEN_KEY, None)
+        self.env.set(GOOGLE_REFRESH_TOKEN_KEY, None)
 
 
 def build_calendar(config: Config) -> Calendar | None:
