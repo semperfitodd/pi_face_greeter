@@ -497,7 +497,7 @@ def create_app(services: Services) -> FastAPI:
                 "id": "office",
                 "optional": False,
                 "label": "Add the office address",
-                "why": "For local weather.",
+                "why": "For local weather and the right time.",
                 "href": "#owner",
                 "done": office.located,
             },

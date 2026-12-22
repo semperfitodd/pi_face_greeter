@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import getpass
 import logging
+import os
 import sys
 import threading
 import time
@@ -517,6 +518,13 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def use_office_time(config: Config) -> None:
+    """Makes every local time in this process the office's, whatever the computer is set to."""
+    if config.office.timezone:
+        os.environ["TZ"] = config.office.timezone
+        time.tzset()
+
+
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     try:
@@ -524,6 +532,7 @@ def main(argv: list[str] | None = None) -> None:
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         sys.exit(2)
+    use_office_time(config)
     _setup_logging(config)
     handler: Handler = args.handler
     sys.exit(handler(args, config))

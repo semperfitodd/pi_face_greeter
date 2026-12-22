@@ -225,7 +225,7 @@ def test_admin_sets_the_owner_and_locates_the_office(
     def locate(address: StreetAddress) -> Place:
         if address.street == "nowhere":
             raise AddressNotFoundError("no match")
-        return Place(38.9, -77.0, "area")
+        return Place(38.9, -77.0, "area", "America/New_York")
 
     services.locate = locate
     assert client.get("/api/owner").status_code == 401
@@ -246,6 +246,7 @@ def test_admin_sets_the_owner_and_locates_the_office(
         "latitude": 38.9,
         "longitude": -77.0,
         "precision": "area",
+        "timezone": "America/New_York",
     }
     assert located["connectors"][0]["connected"] and located["restart_needed"]
     nowhere = {**office, "street": "nowhere"}

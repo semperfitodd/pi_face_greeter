@@ -17,6 +17,7 @@ PROC = Path("/proc")
 SYS = Path("/sys")
 SERVICE = "pi-face-greeter"
 LOG_LINES = 150
+TIME_SYNC = Path("/run/systemd/timesync")
 
 THROTTLE_FLAGS = {
     0: "under-voltage",
@@ -42,6 +43,12 @@ def run(*command: str) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout.strip()
+
+
+def clock_is_set() -> bool:
+    """Whether the time can be trusted. A Pi without a clock battery starts up at the time it was
+    switched off, until it hears from a time server."""
+    return not TIME_SYNC.exists() or (TIME_SYNC / "synchronized").exists()
 
 
 def number(text: str | None, scale: float = 1.0) -> float | None:

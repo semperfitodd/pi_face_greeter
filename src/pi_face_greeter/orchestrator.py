@@ -29,6 +29,7 @@ from pi_face_greeter.fetch import HttpError
 from pi_face_greeter.gcal import Calendar, CalendarError, build_calendar
 from pi_face_greeter.models import ModelError, models_dir
 from pi_face_greeter.store import DB_FILENAME, DuplicateNameError, Person, Store, UnknownPersonError
+from pi_face_greeter.system import clock_is_set
 from pi_face_greeter.tools import Toolbox, conversation_tools, join, owner_tools, public_tools
 from pi_face_greeter.vision import (
     EMBEDDING_MODEL_ID,
@@ -56,6 +57,10 @@ WAKE_PHRASE = re.compile(r"\b(he\w*|hay|hi|pay)\b|\bf\w", re.IGNORECASE)
 """How speech recognition writes "Hey Freyja": "Hey, friends", "Pay for it", "Hefera"..."""
 SLEEP_REQUEST = re.compile(r"\bgo(ing)? (back )?to sleep\b", re.IGNORECASE)
 SHUTDOWN_SECONDS = 3.0
+STARTUP_WAIT_SECONDS = 60.0
+STARTUP_POLL_SECONDS = 0.5
+WAKING_SECONDS = 7.6
+"""One pass of the face page's wake-up animation (WAKING in face.js)."""
 
 
 def greeting_notes(
@@ -122,6 +127,8 @@ class Orchestrator:
         calendar: Calendar | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic: Callable[[], float] = time.monotonic,
+        clock_set: Callable[[], bool] = lambda: True,
+        face_shown: Callable[[], bool] = lambda: True,
     ) -> None:
         self.config = config
         self.store = store
@@ -136,6 +143,8 @@ class Orchestrator:
         self.wake: WakeWord | None = None
         self.clock = clock
         self.monotonic = monotonic
+        self.clock_set = clock_set
+        self.face_shown = face_shown
         self.events: queue.Queue[WorkerEvent] = queue.Queue()
         self.transcript: deque[dict[str, str]] = deque(maxlen=TRANSCRIPT_LINES)
         self._lock = threading.Lock()
@@ -149,6 +158,7 @@ class Orchestrator:
         self._speaking = threading.Event()
         self._interrupted = threading.Event()
         self._told_to_sleep = threading.Event()
+        self._stopping = threading.Event()
         self.refresh_people()
 
     def refresh_people(self) -> None:
@@ -202,6 +212,7 @@ class Orchestrator:
         self.speaker.stop()
 
     def stop(self) -> None:
+        self._stopping.set()
         self.events.put(Stop())
         self.speaker.stop()
 
@@ -221,11 +232,34 @@ class Orchestrator:
     def rest(self) -> None:
         self.set_state("sleeping")
 
+    def wake_up(self) -> None:
+        """Wakes up on screen after power-up while the clock and the face page get ready.
+
+        Anyone who arrives meanwhile is greeted afterwards. Offline, she stops waiting for the
+        clock and carries on without knowing the time.
+        """
+        self.set_state("waking", "Waking up…")
+        deadline = self.monotonic() + STARTUP_WAIT_SECONDS
+        while not (self.clock_set() and self.face_shown()):
+            if self.monotonic() >= deadline:
+                logger.warning(
+                    "Still not ready: clock set %s, face shown %s",
+                    self.clock_set(),
+                    self.face_shown(),
+                )
+                break
+            if self._stopping.wait(STARTUP_POLL_SECONDS):
+                return
+        self._stopping.wait(WAKING_SECONDS)
+
     def run(self) -> None:
-        self.rest()
+        self.wake_up()
+        logger.info("Awake")
         while True:
-            if self.wake and self.events.empty():
-                self.wake.enable()
+            if self.events.empty():
+                self.rest()
+                if self.wake:
+                    self.wake.enable()
             event = self.events.get()
             if self.wake:
                 self.wake.disable()
@@ -254,7 +288,7 @@ class Orchestrator:
         if not still_here or self.busy() or self._told_to_sleep.is_set():
             return
         if event.person_id is None:
-            self.converse(None, event, greeting=self.brain.greeting(Context(self.clock(), None)))
+            self.converse(None, event, greeting=self.brain.greeting(self._context(None)))
             return
         person = self.store.get_person(event.person_id)
         if person.status != "active":
@@ -273,9 +307,7 @@ class Orchestrator:
         notes = greeting_notes(
             self.config, person, last.seen_at if last else None, now, self.calendar
         )
-        greeting = person.greeting or self.brain.greeting(
-            build_context(self.store, person, now, notes=notes, office=self.office)
-        )
+        greeting = person.greeting or self.brain.greeting(self._context(person, notes=notes))
         self.store.record_visit(person.id, greeted=True, at=now)
         self.converse(person, None, greeting)
 
@@ -320,7 +352,7 @@ class Orchestrator:
         self, person: Person | None, stranger: Arrived | None, greeting: str | None, called: bool
     ) -> None:
         self.transcript.clear()
-        context = build_context(self.store, person, self.clock(), greeting, office=self.office)
+        context = self._context(person, greeting)
         learn = (lambda name: self.save_stranger(stranger, name)) if stranger else None
         toolbox = conversation_tools(self.store, person, learn, public_tools(self.weather))
         conversation = self.brain.converse(context, toolbox)
@@ -356,10 +388,19 @@ class Orchestrator:
         if spoke and not called and not self.someone_present() and not conversation.ended:
             self.speak([GOODBYE], interruptible=False)
 
-    @property
-    def office(self) -> str | None:
+    def _context(
+        self, person: Person | None, greeting: str | None = None, notes: tuple[str, ...] = ()
+    ) -> Context:
         address = self.config.office.address
-        return str(address) if address else None
+        return build_context(
+            self.store,
+            person,
+            self.clock(),
+            greeting,
+            notes,
+            office=str(address) if address else None,
+            time_known=self.clock_set(),
+        )
 
     def _in_view(self) -> set[int]:
         """Ids of the people the camera recognizes right now."""
@@ -538,6 +579,8 @@ async def run_robot(config: Config) -> None:
             busy=lambda: bool(enroller.status and enroller.status.running),
             weather=build_weather(config),
             calendar=build_calendar(config),
+            clock_set=clock_is_set,
+            face_shown=lambda: bus.watched,
         )
         if config.wake.model:
 

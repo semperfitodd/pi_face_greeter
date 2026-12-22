@@ -231,6 +231,7 @@ class SettingsFile:
             "latitude": place.latitude if place else None,
             "longitude": place.longitude if place else None,
             "precision": place.precision if place else None,
+            "timezone": place.timezone if place else None,
         }
         self._save(merge(self.saved(), {"office": office}))
 

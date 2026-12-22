@@ -9,6 +9,7 @@ body[data-state="listening"] { --accent: #3ddc97; }
 body[data-state="thinking"] { --accent: #ffb84d; }
 body[data-state="speaking"] { --accent: #5aa9ff; }
 body[data-state="sleeping"] { --accent: #2a3350; }
+body[data-state="waking"] { --accent: #ffb380; }
 
 * { box-sizing: border-box; }
 
@@ -31,6 +32,7 @@ html, body {
 .aura { opacity: 0.25; transition: opacity 0.6s; }
 body[data-state="listening"] .aura,
 body[data-state="speaking"] .aura { opacity: 1; }
+body[data-state="waking"] .aura { opacity: 0.9; transition: opacity 6s ease-in; }
 
 .sclera { fill: var(--eye); }
 .pupil circle { fill: var(--pupil); }
@@ -51,8 +53,10 @@ body[data-state="thinking"] #thinking circle:nth-child(2) { animation-delay: 0.2
 body[data-state="thinking"] #thinking circle:nth-child(3) { animation-delay: 0.4s; }
 
 .closed-eye { display: none; fill: none; stroke: var(--eye); stroke-width: 10; stroke-linecap: round; }
-body[data-state="sleeping"] .closed-eye { display: inline; }
-body[data-state="sleeping"] .eye { visibility: hidden; }
+body[data-state="sleeping"] .closed-eye,
+body.eyes-shut .closed-eye { display: inline; }
+body[data-state="sleeping"] .eye,
+body.eyes-shut .eye { visibility: hidden; }
 
 #zzz text { fill: #8fa0c4; font-weight: 700; opacity: 0; }
 #zzz text:nth-child(1) { font-size: 48px; }

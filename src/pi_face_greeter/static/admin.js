@@ -16,6 +16,7 @@ const PAGES = {
   settings: ["Settings", "How she looks, sounds, and behaves"],
 };
 const STATE_TEXT = {
+  waking: "Waking up",
   sleeping: "Asleep · say Hey Freyja",
   listening: "Listening",
   thinking: "Thinking",
@@ -622,9 +623,10 @@ function renderOffice(office) {
     street: "Your house isn't on the map yet, so she uses your street. Same weather.",
     area: `Your street isn't on the map yet, so she uses ${town}. Close enough for weather.`,
   };
+  const zone = office.timezone ? ` Time zone: ${office.timezone.replaceAll("_", " ")}.` : "";
   status.querySelector("span").textContent =
     office.latitude != null
-      ? found[office.precision] ?? found.address
+      ? (found[office.precision] ?? found.address) + zone
       : "Not set. Add it so she knows where the office is and can check the weather.";
 }
 

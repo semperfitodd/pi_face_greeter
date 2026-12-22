@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from pi_face_greeter import system
-from pi_face_greeter.system import CpuMeter, meminfo, throttling, wifi_dbm
+from pi_face_greeter.system import CpuMeter, clock_is_set, meminfo, throttling, wifi_dbm
 
 
 def test_throttle_flags_now_and_since_boot(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -33,3 +33,14 @@ def test_memory_and_wifi_from_proc(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     )
     assert meminfo() == {"MemTotal": 8_192_000, "MemAvailable": 6_144_000}
     assert wifi_dbm() == -52
+
+
+def test_clock_is_trusted_once_a_time_server_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(system, "TIME_SYNC", tmp_path / "timesync")
+    assert clock_is_set(), "a computer without systemd-timesyncd keeps its own time"
+    (tmp_path / "timesync").mkdir()
+    assert not clock_is_set()
+    (tmp_path / "timesync/synchronized").touch()
+    assert clock_is_set()

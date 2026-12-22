@@ -3,7 +3,26 @@
 const EYES = [{ cx: 270, cy: 200 }, { cx: 530, cy: 200 }];
 const LOOK_RANGE = { x: 34, y: 26 };
 const MOUTH = { cx: 400, y: 380, halfWidth: 90 };
-const SMILE = { idle: 34, listening: 22, thinking: 6, speaking: 16, sleeping: 4, happy: 56 };
+const SMILE = { idle: 34, listening: 22, thinking: 6, speaking: 16, sleeping: 4, waking: 12, happy: 56 };
+const WAKING = [
+  { at: 0.0, lid: 1, mouth: 0, x: 0, y: 0 },
+  { at: 0.9, lid: 1, mouth: 0, x: 0, y: 0.6 },
+  { at: 1.8, lid: 0.62, mouth: 0, x: 0, y: 0.6 },
+  { at: 2.3, lid: 0.78, mouth: 0, x: 0, y: 0.6 },
+  { at: 2.9, lid: 0.55, mouth: 0.1, x: 0, y: 0.4 },
+  { at: 3.5, lid: 1, mouth: 0.9, x: 0, y: 0 },
+  { at: 4.5, lid: 1, mouth: 1, x: 0, y: 0 },
+  { at: 5.0, lid: 0.6, mouth: 0, x: 0, y: 0 },
+  { at: 5.4, lid: 0.3, mouth: 0, x: 0, y: 0 },
+  { at: 5.6, lid: 1, mouth: 0, x: 0, y: 0 },
+  { at: 5.8, lid: 0.15, mouth: 0, x: 0, y: 0 },
+  { at: 6.4, lid: 0.15, mouth: 0, x: -0.9, y: 0 },
+  { at: 7.0, lid: 0.1, mouth: 0, x: 0.9, y: 0 },
+  { at: 7.6, lid: 0, mouth: 0, x: 0, y: 0 },
+  { at: 9.0, lid: 1, mouth: 0, x: 0, y: 0.6 },
+];
+/** Eyes creep open, a yawn, a blink, a look around; then she nods off again and it repeats. */
+const WAKING_LOOP_FROM = 0.9;
 const CAPTION_SECONDS = 8;
 
 const body = document.body;
@@ -16,6 +35,7 @@ const statusLine = document.getElementById("status");
 
 const face = {
   state: "sleeping",
+  stateSince: performance.now(),
   mouth: 0,
   mouthTarget: 0,
   look: { x: 0, y: 0 },
@@ -27,6 +47,7 @@ const face = {
 };
 
 function setState(event) {
+  if (event.state !== face.state) face.stateSince = performance.now();
   face.state = event.state;
   body.dataset.state = event.state;
   statusLine.textContent = event.detail || "";
@@ -91,6 +112,18 @@ function connect() {
   };
 }
 
+function wakingPose(now) {
+  const end = WAKING[WAKING.length - 1].at;
+  let t = (now - face.stateSince) / 1000;
+  if (t > end) t = WAKING_LOOP_FROM + ((t - end) % (end - WAKING_LOOP_FROM));
+  const next = Math.max(1, WAKING.findIndex((pose) => pose.at >= t));
+  const [a, b] = [WAKING[next - 1], WAKING[next]];
+  const k = Math.min(1, Math.max(0, (t - a.at) / (b.at - a.at)));
+  const eased = k * k * (3 - 2 * k);
+  const mix = (key) => a[key] + (b[key] - a[key]) * eased;
+  return { lid: mix("lid"), mouth: mix("mouth"), x: mix("x"), y: mix("y") };
+}
+
 function blink(now) {
   if (face.state === "sleeping") return 1;
   if (face.blinkStart === null && now >= face.nextBlink) face.blinkStart = now;
@@ -104,12 +137,13 @@ function blink(now) {
   return Math.sin(t * Math.PI);
 }
 
-function mouthShape(open, smile) {
+function mouthShape(open, smile, yawn) {
   const { cx, y, halfWidth } = MOUTH;
-  const left = cx - halfWidth;
-  const right = cx + halfWidth;
+  const half = halfWidth - yawn * 48;
+  const left = cx - half;
+  const right = cx + half;
   const lower = y + smile + open * 70;
-  const upper = y + smile * 0.4 - open * 6;
+  const upper = y + smile * 0.4 - open * 6 - yawn * 72;
   return `M ${left} ${y} Q ${cx} ${lower} ${right} ${y} Q ${cx} ${upper} ${left} ${y} Z`;
 }
 
@@ -123,9 +157,17 @@ function setAttr(element, name, value) {
 }
 
 function frame(now) {
+  const waking = face.state === "waking" ? wakingPose(now) : null;
+  if (waking) {
+    face.mouthTarget = waking.mouth;
+    face.look.x = waking.x;
+    face.look.y = waking.y;
+  }
   face.mouth += (face.mouthTarget - face.mouth) * 0.45;
-  face.look.x += (face.lookTarget.x - face.look.x) * 0.12;
-  face.look.y += (face.lookTarget.y - face.look.y) * 0.12;
+  if (!waking) {
+    face.look.x += (face.lookTarget.x - face.look.x) * 0.12;
+    face.look.y += (face.lookTarget.y - face.look.y) * 0.12;
+  }
   const lookY = face.state === "thinking" ? -0.8 : face.look.y;
 
   pupils.forEach((pupil, i) => {
@@ -134,11 +176,13 @@ function frame(now) {
     setAttr(pupil, "transform", `translate(${x} ${y})`);
   });
 
-  const lidHeight = Math.round(180 * blink(now));
+  const lid = waking ? waking.lid : blink(now);
+  body.classList.toggle("eyes-shut", Boolean(waking) && lid > 0.97);
+  const lidHeight = Math.round(180 * lid);
   lids.forEach((lid) => setAttr(lid, "height", lidHeight));
 
   const open = Math.round(face.mouth * 50) / 50;
-  setAttr(mouthPath, "d", mouthShape(open, SMILE[face.state] ?? SMILE.idle));
+  setAttr(mouthPath, "d", mouthShape(open, SMILE[face.state] ?? SMILE.idle, waking ? open : 0));
   requestAnimationFrame(frame);
 }
 

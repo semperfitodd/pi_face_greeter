@@ -81,6 +81,7 @@ class Clock:
 def no_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(orch, "HAPPY_SECONDS", 0.0)
     monkeypatch.setattr(orch, "ECHO_TAIL_SECONDS", 0.0)
+    monkeypatch.setattr(orch, "WAKING_SECONDS", 0.0)
 
 
 @pytest.fixture
@@ -532,3 +533,49 @@ def test_saying_the_owners_name_never_unlocks_the_calendar(config: Config, store
     orchestrator.calendar = object()  # type: ignore[assignment]
     orchestrator.handle(TalkRequest())
     assert offered_tools(orchestrator) == [["end_conversation"]]
+
+
+def test_she_wakes_up_on_screen_and_greets_once_the_clock_and_face_are_ready(
+    config: Config, store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(orch, "STARTUP_POLL_SECONDS", 0.001)
+    ava = store.add_person("Ava")
+    orchestrator, speaker, _, bus = build(config, store, None, [None, None])
+    checks = iter([False, False, True])
+    said_before: list[int] = []
+
+    def clock_set() -> bool:
+        said_before.append(len(speaker.said))
+        return next(checks, True)
+
+    shown = iter([False, True])
+    orchestrator.clock_set = clock_set
+    orchestrator.face_shown = lambda: next(shown, True)
+    see(orchestrator, ava.id, Arrived(0, ava.id, 0.0))
+    orchestrator.events.put(Stop())
+    states: list[str] = []
+    publish = bus.publish
+
+    def record(type: str, **data: object) -> None:
+        if type == "state":
+            states.append(str(data["state"]))
+        publish(type, **data)
+
+    monkeypatch.setattr(bus, "publish", record)
+    orchestrator.run()
+    assert said_before[:3] == [0, 0, 0] and speaker.said
+    assert states[:2] == ["waking", "speaking"], "straight from waking up to the greeting"
+
+
+def test_offline_she_carries_on_but_admits_not_knowing_the_time(
+    config: Config, store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(orch, "STARTUP_WAIT_SECONDS", 0.0)
+    ava = store.add_person("Ava")
+    store.record_visit(ava.id, greeted=True, at=NOW - timedelta(days=1))
+    orchestrator, *_ = build(config, store, None, [None, None])
+    orchestrator.clock_set = lambda: False
+    orchestrator.wake_up()
+    described = orchestrator._context(ava).describe()
+    assert "clock isn't set" in described
+    assert "It is " not in described and "last saw" not in described

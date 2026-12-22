@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
+from zoneinfo import ZoneInfo
 
 import yaml
 from pydantic import (
@@ -10,6 +11,7 @@ from pydantic import (
     SecretStr,
     StringConstraints,
     ValidationError,
+    field_validator,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -128,6 +130,18 @@ class OfficeConfig(Section):
     longitude: float | None = Field(None, ge=-180, le=180)
     precision: Literal["address", "street", "area"] | None = None
     """How closely the map matched: the house, its street, or just the town and ZIP."""
+    timezone: str | None = None
+    """Looked up with the address, e.g. America/New_York. Without it, the computer's own zone."""
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_zone(cls, name: str | None) -> str | None:
+        if name is not None:
+            try:
+                ZoneInfo(name)
+            except (KeyError, OSError) as exc:
+                raise ValueError(f"unknown time zone {name!r}") from exc
+        return name
 
     @property
     def located(self) -> bool:

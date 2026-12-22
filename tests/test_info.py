@@ -28,7 +28,7 @@ from pi_face_greeter.gcal import (
     pkce_pair,
     start_sign_in,
 )
-from pi_face_greeter.geocode import AddressNotFoundError, Place, locate
+from pi_face_greeter.geocode import ZONE_URL, AddressNotFoundError, Place, locate
 from pi_face_greeter.keys import EnvFile, set_env_value
 from pi_face_greeter.orchestrator import greeting_notes
 from pi_face_greeter.store import Person
@@ -92,10 +92,13 @@ def test_locating_an_address_field_by_field() -> None:
     asked: list[dict[str, str]] = []
 
     def fetch(url: str, params: dict[str, str]) -> Any:
+        if url == ZONE_URL:
+            assert params["latitude"] == "39.8017"
+            return {"timezone": "America/Chicago"}
         asked.append(params)
         return [{"lat": "39.80171", "lon": "-89.64371"}]
 
-    assert locate(ADDRESS, fetch) == Place(39.8017, -89.6437, "address")
+    assert locate(ADDRESS, fetch) == Place(39.8017, -89.6437, "address", "America/Chicago")
     assert asked == [
         {
             "street": "1 Main St",
@@ -121,10 +124,13 @@ def test_a_house_missing_from_the_map_falls_back_to_its_street_or_town(
     known: dict[str, str], precision: str
 ) -> None:
     def fetch(url: str, params: dict[str, str]) -> Any:
+        if url == ZONE_URL:
+            return {"timezone": "America/Chicago"}
         search = {k: v for k, v in params.items() if k not in ("format", "limit")}
         return [{"lat": "1", "lon": "2"}] if search == known else []
 
-    assert locate(ADDRESS, fetch) == Place(1.0, 2.0, precision)  # type: ignore[arg-type]
+    place = locate(ADDRESS, fetch)
+    assert (place.latitude, place.longitude, place.precision) == (1.0, 2.0, precision)
 
 
 def test_an_unknown_town_is_reported() -> None:

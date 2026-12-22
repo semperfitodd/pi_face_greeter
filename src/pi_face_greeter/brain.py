@@ -78,16 +78,24 @@ class Context:
     notes: tuple[str, ...] = ()
     owner: str | None = None
     office: str | None = None
+    time_known: bool = True
 
     def describe(self) -> str:
-        lines = [f"It is {self.now.astimezone().strftime('%A, %B %-d, %Y at %-I:%M %p')}."]
+        if self.time_known:
+            lines = [f"It is {self.now.astimezone().strftime('%A, %B %-d, %Y at %-I:%M %p')}."]
+        else:
+            lines = [
+                "Your clock isn't set yet, so you don't know the date or time. Don't mention "
+                "either, and say so if asked."
+            ]
         if self.owner:
             lines.append(f"This is {self.owner}'s office; {self.owner} is your owner.")
         if self.office:
             lines.append(f"The office is at {self.office}.")
         if self.person_name:
             lines.append(f"You are talking with {self.person_name}, recognized by face.")
-            lines.extend(remembered(self.person_name, self.facts, self.last_seen, self.now))
+            last_seen = self.last_seen if self.time_known else None
+            lines.extend(remembered(self.person_name, self.facts, last_seen, self.now))
         else:
             lines.append(
                 "The person in front of you is not someone you recognize. Don't guess who "
@@ -124,6 +132,7 @@ def build_context(
     greeting: str | None = None,
     notes: tuple[str, ...] = (),
     office: str | None = None,
+    time_known: bool = True,
 ) -> Context:
     owner = store.owner()
     context = Context(
@@ -133,6 +142,7 @@ def build_context(
         notes=notes,
         owner=owner.name if owner else None,
         office=office,
+        time_known=time_known,
     )
     if person is None:
         return context

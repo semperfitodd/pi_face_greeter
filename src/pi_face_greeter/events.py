@@ -23,6 +23,11 @@ class EventBus:
     def bind(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
 
+    @property
+    def watched(self) -> bool:
+        """Whether any page is connected."""
+        return bool(self._queues)
+
     def publish(self, type: str, **data: Any) -> None:
         """Safe to call from any thread; dropped if no loop is bound yet."""
         event = {"type": type, **data}
