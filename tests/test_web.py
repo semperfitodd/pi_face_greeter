@@ -166,6 +166,13 @@ def test_pages_and_scripts_are_revalidated(client: TestClient) -> None:
     assert client.get("/static/face.css").headers["cache-control"] == "no-cache"
 
 
+def test_face_page_scripts_all_load(client: TestClient) -> None:
+    scripts = re.findall(r'src="(/static/[^"]+)"', client.get("/").text)
+    assert any("/dreams.js" in script for script in scripts)
+    for script in scripts:
+        assert client.get(script).status_code == 200, script
+
+
 def test_page_links_change_when_the_files_do(client: TestClient) -> None:
     html = client.get("/").text
     assert re.search(r'href="/static/face\.css\?v=[0-9a-f]{12}"', html)

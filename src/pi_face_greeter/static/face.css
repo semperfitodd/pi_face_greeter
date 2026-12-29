@@ -93,6 +93,25 @@ body[data-state="sleeping"] #zzz text:nth-child(3) { animation-delay: 1.2s; }
   100% { opacity: 0; transform: translateY(-24px); }
 }
 
+#dream { opacity: 0; }
+#dream.showing { opacity: 1; }
+body[data-state="sleeping"] #dream { transition: opacity 1.2s; }
+#dream circle { fill: #1b2540; stroke: #8fa0c4; stroke-width: 2; }
+#dream-box { display: flex; height: 100%; align-items: center; justify-content: center; }
+#dream-text {
+  margin: 0;
+  padding: 14px 32px;
+  border: 2px solid #8fa0c4;
+  border-radius: 48px;
+  background: #1b2540;
+  color: var(--eye);
+  font-size: 30px;
+  line-height: 1.25;
+  text-align: center;
+  text-wrap: balance;
+}
+#dream-text code { color: #7dffa8; font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 0.9em; }
+
 @keyframes dot {
   0%, 100% { opacity: 0.15; transform: translateY(0); }
   50% { opacity: 1; transform: translateY(-8px); }

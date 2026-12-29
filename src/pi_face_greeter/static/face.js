@@ -55,6 +55,8 @@ function setState(event) {
   statusLine.textContent = event.detail || "";
   if (event.state === "matrix" || event.state === "updating") matrix.start();
   else matrix.stop();
+  if (event.state === "sleeping") dreams.start();
+  else dreams.stop();
   if (event.state === "glitching") consoleBox.textContent = "Updating…";
   if (event.state !== "speaking") face.mouthTarget = 0;
 }
