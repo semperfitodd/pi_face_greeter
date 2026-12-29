@@ -12,3 +12,4 @@ ExecStartPre=/usr/bin/rm -f /run/pi-face-greeter-update.log
 ExecStart=/usr/bin/apt-get -o DPkg::Lock::Timeout=600 -o APT::Update::Error-Mode=any update
 ExecStart=/usr/bin/apt-get -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade
 ExecStart=/usr/bin/apt-get -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold dist-upgrade
+ExecStart=-/usr/bin/apt-get -y -o DPkg::Lock::Timeout=600 autoclean

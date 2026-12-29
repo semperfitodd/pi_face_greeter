@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lets the robot start one fixed, root-owned job (apt update, upgrade, dist-upgrade) and nothing else.
+# Lets the robot start one fixed, root-owned job (apt update, upgrade, dist-upgrade, autoclean) and nothing else.
 set -euo pipefail
 
 if [[ $EUID -eq 0 ]]; then

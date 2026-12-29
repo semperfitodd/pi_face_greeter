@@ -17,7 +17,7 @@ scripts/install.sh
 Then open `http://<pi-address>:8000/admin`, log in, and follow **Finish setting up** on the Dashboard: Claude key, owner, office address, Google Calendar, family and friends.
 
 - Secrets stay on the Pi in `.env` (mode 600). The admin page shows only a key's last four characters, and each key is checked with its service before it's saved.
-- "Update yourself" (owner's face in view) runs apt update, upgrade, and dist-upgrade. `scripts/allow-updates.sh` grants only that; `install.sh` runs it.
+- "Update yourself" (owner's face in view) runs apt update, upgrade, dist-upgrade, and autoclean. `scripts/allow-updates.sh` grants only that; `install.sh` runs it.
 - Forgot the PIN, or want to redo the questions: `.venv/bin/pgf setup` on the Pi.
 
 ## Develop on Mac
