@@ -30,7 +30,15 @@ from pi_face_greeter.gcal import Calendar, CalendarError, build_calendar
 from pi_face_greeter.models import ModelError, models_dir
 from pi_face_greeter.store import DB_FILENAME, DuplicateNameError, Person, Store, UnknownPersonError
 from pi_face_greeter.system import clock_is_set
-from pi_face_greeter.tools import Toolbox, conversation_tools, join, owner_tools, public_tools
+from pi_face_greeter.tools import (
+    Toolbox,
+    conversation_tools,
+    join,
+    owner_tools,
+    public_tools,
+    update_tool,
+)
+from pi_face_greeter.update import Updater
 from pi_face_greeter.vision import (
     EMBEDDING_MODEL_ID,
     Arrived,
@@ -61,6 +69,9 @@ STARTUP_WAIT_SECONDS = 60.0
 STARTUP_POLL_SECONDS = 0.5
 WAKING_SECONDS = 7.6
 """One pass of the face page's wake-up animation (WAKING in face.js)."""
+GLITCHING_SECONDS = 5.0
+MATRIX_SECONDS = 5.0
+SHAKING_SECONDS = 3.2
 
 
 def greeting_notes(
@@ -127,6 +138,7 @@ class Orchestrator:
         calendar: Calendar | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic: Callable[[], float] = time.monotonic,
+        updater: Updater | None = None,
         clock_set: Callable[[], bool] = lambda: True,
         face_shown: Callable[[], bool] = lambda: True,
     ) -> None:
@@ -143,6 +155,7 @@ class Orchestrator:
         self.wake: WakeWord | None = None
         self.clock = clock
         self.monotonic = monotonic
+        self.updater = updater
         self.clock_set = clock_set
         self.face_shown = face_shown
         self.events: queue.Queue[WorkerEvent] = queue.Queue()
@@ -159,6 +172,7 @@ class Orchestrator:
         self._interrupted = threading.Event()
         self._told_to_sleep = threading.Event()
         self._stopping = threading.Event()
+        self._update_asked = threading.Event()
         self.refresh_people()
 
     def refresh_people(self) -> None:
@@ -387,6 +401,29 @@ class Orchestrator:
                 reply.close()
         if spoke and not called and not self.someone_present() and not conversation.ended:
             self.speak([GOODBYE], interruptible=False)
+        if self._update_asked.is_set():
+            self._update_asked.clear()
+            if self._interrupted.is_set():
+                logger.info("Update called off: she was cut off before it started")
+            else:
+                self.update_system()
+
+    def update_system(self) -> None:
+        """Eyes roll back, matrix rain, the real updates, more rain, a head shake, a joke."""
+        if self.updater is None:
+            return
+        for state, seconds in (("glitching", GLITCHING_SECONDS), ("matrix", MATRIX_SECONDS)):
+            self.set_state(state)
+            self._stopping.wait(seconds)
+        self.set_state("updating", "Updating…")
+        result = self.updater.run(
+            lambda lines: self.bus.publish("console", lines=lines), self._stopping
+        )
+        for state, seconds in (("matrix", MATRIX_SECONDS), ("shaking", SHAKING_SECONDS)):
+            self.set_state(state)
+            self._stopping.wait(seconds)
+        if not self._stopping.is_set():
+            self.speak(result.spoken(), interruptible=False)
 
     def _context(
         self, person: Person | None, greeting: str | None = None, notes: tuple[str, ...] = ()
@@ -414,7 +451,10 @@ class Orchestrator:
         """
         owner = self.store.owner()
         present = owner is not None and owner.id in in_view
-        for tool in owner_tools(self.calendar, self.clock):
+        tools = owner_tools(self.calendar, self.clock)
+        if self.updater and self.updater.allowed:
+            tools.append(update_tool(toolbox, self._update_asked.set))
+        for tool in tools:
             if present:
                 toolbox.add(tool)
             else:
@@ -579,6 +619,7 @@ async def run_robot(config: Config) -> None:
             busy=lambda: bool(enroller.status and enroller.status.running),
             weather=build_weather(config),
             calendar=build_calendar(config),
+            updater=Updater(),
             clock_set=clock_is_set,
             face_shown=lambda: bus.watched,
         )

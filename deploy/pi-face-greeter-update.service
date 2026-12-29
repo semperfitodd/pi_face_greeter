@@ -1,0 +1,14 @@
+[Unit]
+Description=System updates Freyja starts when her owner asks
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+Environment=DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l LC_ALL=C
+StandardOutput=append:/run/pi-face-greeter-update.log
+StandardError=inherit
+ExecStartPre=/usr/bin/rm -f /run/pi-face-greeter-update.log
+ExecStart=/usr/bin/apt-get -o DPkg::Lock::Timeout=600 -o APT::Update::Error-Mode=any update
+ExecStart=/usr/bin/apt-get -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade
+ExecStart=/usr/bin/apt-get -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold dist-upgrade

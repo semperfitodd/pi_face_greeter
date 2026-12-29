@@ -25,6 +25,7 @@ from pi_face_greeter.orchestrator import (
     VisionLoop,
 )
 from pi_face_greeter.store import Store
+from pi_face_greeter.update import UpdateResult
 from pi_face_greeter.vision import (
     EMBEDDING_MODEL_ID,
     Arrived,
@@ -81,7 +82,8 @@ class Clock:
 def no_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(orch, "HAPPY_SECONDS", 0.0)
     monkeypatch.setattr(orch, "ECHO_TAIL_SECONDS", 0.0)
-    monkeypatch.setattr(orch, "WAKING_SECONDS", 0.0)
+    for name in ("WAKING", "GLITCHING", "MATRIX", "SHAKING"):
+        monkeypatch.setattr(orch, f"{name}_SECONDS", 0.0)
 
 
 @pytest.fixture
@@ -579,3 +581,66 @@ def test_offline_she_carries_on_but_admits_not_knowing_the_time(
     described = orchestrator._context(ava).describe()
     assert "clock isn't set" in described
     assert "It is " not in described and "last saw" not in described
+
+
+class FakeUpdater:
+    allowed = True
+
+    def __init__(self) -> None:
+        self.runs = 0
+
+    def run(self, on_output: Callable[[list[str]], None], _: threading.Event) -> UpdateResult:
+        self.runs += 1
+        on_output(["Setting up things"])
+        return UpdateResult(True, 3)
+
+
+def updating(
+    config: Config, store: Store, viewer: str
+) -> tuple[Orchestrator, FakeSpeaker, FakeUpdater, list[str]]:
+    people = {name: store.add_person(name) for name in ("Todd", "Ava")}
+    store.set_owner(people["Todd"].id)
+    replies = [response(tool_use("update_system", {})), response(text("Here goes nothing."))]
+    orchestrator, speaker, _, bus = build(config, store, replies, ["update yourself"])
+    updater = FakeUpdater()
+    orchestrator.updater = updater  # type: ignore[assignment]
+    see(orchestrator, people[viewer].id)
+    states: list[str] = []
+    publish = bus.publish
+
+    def record(type: str, **data: object) -> None:
+        if type == "state":
+            states.append(str(data["state"]))
+        publish(type, **data)
+
+    bus.publish = record  # type: ignore[method-assign]
+    return orchestrator, speaker, updater, states
+
+
+def test_the_owner_can_ask_her_to_update(config: Config, store: Store) -> None:
+    orchestrator, speaker, updater, states = updating(config, store, "Todd")
+    orchestrator.handle(TalkRequest())
+    assert updater.runs == 1
+    show = ["glitching", "matrix", "updating", "matrix", "shaking", "speaking", "sleeping"]
+    assert states[-len(show) :] == show
+    assert speaker.said[0] == "Here goes nothing." and "3 new packages" in speaker.said[-1]
+
+
+def test_nobody_else_can_make_her_update(config: Config, store: Store) -> None:
+    orchestrator, _, updater, states = updating(config, store, "Ava")
+    orchestrator.handle(TalkRequest())
+    assert updater.runs == 0 and "glitching" not in states
+    assert "update_system" not in offered_tools(orchestrator)[0]
+
+
+def test_cutting_her_off_calls_the_update_off(config: Config, store: Store) -> None:
+    orchestrator, speaker, updater, _ = updating(config, store, "Todd")
+    say = speaker.say
+
+    def cut_off(line: str, on_level: Callable[[float], None] = lambda _: None) -> bool:
+        orchestrator.interrupt()
+        return say(line, on_level)
+
+    speaker.say = cut_off  # type: ignore[method-assign]
+    orchestrator.handle(TalkRequest())
+    assert updater.runs == 0

@@ -10,6 +10,7 @@ body[data-state="thinking"] { --accent: #ffb84d; }
 body[data-state="speaking"] { --accent: #5aa9ff; }
 body[data-state="sleeping"] { --accent: #2a3350; }
 body[data-state="waking"] { --accent: #ffb380; }
+body[data-state="glitching"] { --accent: #22c55e; }
 
 * { box-sizing: border-box; }
 
@@ -25,7 +26,27 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 
-#face { position: absolute; inset: 0; width: 100%; height: 100%; }
+#face { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 1.2s; }
+
+#matrix, #console { position: absolute; opacity: 0; transition: opacity 1.2s; pointer-events: none; }
+#matrix { inset: 0; width: 100%; height: 100%; }
+#console {
+  inset: auto 6% 10%;
+  margin: 0;
+  padding: 1em 1.2em;
+  border: 1px solid #1f7a43;
+  border-radius: 12px;
+  background: rgba(4, 14, 9, 0.9);
+  color: #7dffa8;
+  font: clamp(11px, 2.4vh, 20px)/1.5 ui-monospace, "DejaVu Sans Mono", monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+body[data-state="matrix"] #face,
+body[data-state="updating"] #face { opacity: 0; }
+body[data-state="matrix"] #matrix { opacity: 1; }
+body[data-state="updating"] #matrix { opacity: 0.35; }
+body[data-state="updating"] #console { opacity: 1; }
 
 .glow-inner { stop-color: var(--accent); stop-opacity: 0.18; transition: stop-color 0.4s; }
 .glow-outer { stop-color: var(--bg); stop-opacity: 0; }

@@ -3,7 +3,7 @@
 const EYES = [{ cx: 270, cy: 200 }, { cx: 530, cy: 200 }];
 const LOOK_RANGE = { x: 34, y: 26 };
 const MOUTH = { cx: 400, y: 380, halfWidth: 90 };
-const SMILE = { idle: 34, listening: 22, thinking: 6, speaking: 16, sleeping: 4, waking: 12, happy: 56 };
+const SMILE = { idle: 34, listening: 22, thinking: 6, speaking: 16, sleeping: 4, waking: 12, glitching: 0, shaking: 8, happy: 56 };
 const WAKING = [
   { at: 0.0, lid: 1, mouth: 0, x: 0, y: 0 },
   { at: 0.9, lid: 1, mouth: 0, x: 0, y: 0.6 },
@@ -26,6 +26,8 @@ const WAKING_LOOP_FROM = 0.9;
 const CAPTION_SECONDS = 8;
 
 const body = document.body;
+const faceSvg = document.getElementById("face");
+const consoleBox = document.getElementById("console");
 const pupils = [...document.querySelectorAll(".pupil")];
 const lids = [...document.querySelectorAll(".lid")];
 const mouthPath = document.getElementById("mouth");
@@ -51,6 +53,9 @@ function setState(event) {
   face.state = event.state;
   body.dataset.state = event.state;
   statusLine.textContent = event.detail || "";
+  if (event.state === "matrix" || event.state === "updating") matrix.start();
+  else matrix.stop();
+  if (event.state === "glitching") consoleBox.textContent = "Updating…";
   if (event.state !== "speaking") face.mouthTarget = 0;
 }
 
@@ -91,6 +96,7 @@ function handle(event) {
     case "mouth": face.mouthTarget = event.level; break;
     case "faces": onFaces(event); break;
     case "transcript": onTranscript(event); break;
+    case "console": consoleBox.textContent = event.lines.join("\n"); break;
     case "partial": showCaption(heard, event.text); break;
   }
 }
@@ -112,9 +118,8 @@ function connect() {
   };
 }
 
-function wakingPose(now) {
+function wakingPose(t) {
   const end = WAKING[WAKING.length - 1].at;
-  let t = (now - face.stateSince) / 1000;
   if (t > end) t = WAKING_LOOP_FROM + ((t - end) % (end - WAKING_LOOP_FROM));
   const next = Math.max(1, WAKING.findIndex((pose) => pose.at >= t));
   const [a, b] = [WAKING[next - 1], WAKING[next]];
@@ -123,6 +128,8 @@ function wakingPose(now) {
   const mix = (key) => a[key] + (b[key] - a[key]) * eased;
   return { lid: mix("lid"), mouth: mix("mouth"), x: mix("x"), y: mix("y") };
 }
+
+const POSES = { waking: wakingPose, glitching: glitchingPose, shaking: shakingPose };
 
 function blink(now) {
   if (face.state === "sleeping") return 1;
@@ -157,14 +164,17 @@ function setAttr(element, name, value) {
 }
 
 function frame(now) {
-  const waking = face.state === "waking" ? wakingPose(now) : null;
-  if (waking) {
-    face.mouthTarget = waking.mouth;
-    face.look.x = waking.x;
-    face.look.y = waking.y;
+  const pose = POSES[face.state]?.((now - face.stateSince) / 1000);
+  if (pose) {
+    face.mouthTarget = pose.mouth;
+    face.look.x = pose.x;
+    face.look.y = pose.y;
   }
+  const { shiftX = 0, shiftY = 0, tilt = 0 } = pose ?? {};
+  const transform = `translate(${shiftX.toFixed(1)}px, ${shiftY.toFixed(1)}px) rotate(${tilt.toFixed(2)}deg)`;
+  if (faceSvg.style.transform !== transform) faceSvg.style.transform = transform;
   face.mouth += (face.mouthTarget - face.mouth) * 0.45;
-  if (!waking) {
+  if (!pose) {
     face.look.x += (face.lookTarget.x - face.look.x) * 0.12;
     face.look.y += (face.lookTarget.y - face.look.y) * 0.12;
   }
@@ -176,13 +186,13 @@ function frame(now) {
     setAttr(pupil, "transform", `translate(${x} ${y})`);
   });
 
-  const lid = waking ? waking.lid : blink(now);
-  body.classList.toggle("eyes-shut", Boolean(waking) && lid > 0.97);
+  const lid = pose ? pose.lid : blink(now);
+  body.classList.toggle("eyes-shut", Boolean(pose) && lid > 0.97);
   const lidHeight = Math.round(180 * lid);
   lids.forEach((lid) => setAttr(lid, "height", lidHeight));
 
   const open = Math.round(face.mouth * 50) / 50;
-  setAttr(mouthPath, "d", mouthShape(open, SMILE[face.state] ?? SMILE.idle, waking ? open : 0));
+  setAttr(mouthPath, "d", mouthShape(open, SMILE[face.state] ?? SMILE.idle, face.state === "waking" ? open : 0));
   requestAnimationFrame(frame);
 }
 

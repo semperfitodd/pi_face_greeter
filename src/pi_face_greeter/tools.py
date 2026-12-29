@@ -184,6 +184,22 @@ def public_tools(weather: Weather | None) -> list[Tool]:
     return [weather_tool(weather)] if weather else []
 
 
+def update_tool(toolbox: Toolbox, start: Callable[[], None]) -> Tool:
+    def update(_: dict[str, str]) -> str:
+        start()
+        toolbox.ended = True
+        return "The update starts right after your next sentence. Say one short, nervous line."
+
+    return Tool(
+        name="update_system",
+        description=(
+            "Install the latest system updates on the computer you run on. You go offline for "
+            "several minutes. Call it only when the owner clearly asks you to update yourself."
+        ),
+        handler=update,
+    )
+
+
 def owner_tools(calendar: Calendar | None, clock: Callable[[], datetime]) -> list[Tool]:
     """The owner's private connectors. Only offered while the camera recognizes the owner."""
     return [calendar_tool(calendar, clock)] if calendar else []

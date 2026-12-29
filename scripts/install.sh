@@ -86,6 +86,9 @@ systemctl --user daemon-reload
 systemctl --user enable pi-face-greeter.service
 systemctl --user restart pi-face-greeter.service
 
+echo "==> Updates on request"
+scripts/allow-updates.sh
+
 echo "==> Kiosk"
 autostart="$HOME/.config/labwc/autostart"
 mkdir -p "$(dirname "$autostart")"

@@ -17,6 +17,10 @@ const PAGES = {
 };
 const STATE_TEXT = {
   waking: "Waking up",
+  glitching: "Updating",
+  matrix: "Updating",
+  updating: "Updating",
+  shaking: "Coming back",
   sleeping: "Asleep · say Hey Freyja",
   listening: "Listening",
   thinking: "Thinking",
