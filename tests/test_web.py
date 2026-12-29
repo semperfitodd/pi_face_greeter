@@ -215,7 +215,10 @@ def test_admin_sees_system_health_robot_settings_and_logs(client: TestClient) ->
     assert isinstance(client.get("/api/logs").json(), list)
 
 
-def test_admin_edits_settings_and_restart_needs_a_service(client: TestClient) -> None:
+def test_admin_edits_settings_and_restart_needs_a_service(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("INVOCATION_ID", raising=False)
     assert client.get("/api/settings").status_code == 401
     login(client)
     described = client.get("/api/settings").json()

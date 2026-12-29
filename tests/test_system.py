@@ -3,7 +3,14 @@ from pathlib import Path
 import pytest
 
 from pi_face_greeter import system
-from pi_face_greeter.system import CpuMeter, clock_is_set, meminfo, throttling, wifi_dbm
+from pi_face_greeter.system import (
+    CpuMeter,
+    clock_is_set,
+    meminfo,
+    restart_service,
+    throttling,
+    wifi_dbm,
+)
 
 
 def test_throttle_flags_now_and_since_boot(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -44,3 +51,14 @@ def test_clock_is_trusted_once_a_time_server_answers(
     assert not clock_is_set()
     (tmp_path / "timesync/synchronized").touch()
     assert clock_is_set()
+
+
+def test_restart_only_when_run_by_systemd(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[list[str]] = []
+    monkeypatch.setattr(system.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(system.subprocess, "Popen", lambda command, **_: started.append(command))
+    monkeypatch.delenv("INVOCATION_ID", raising=False)
+    assert not restart_service() and not started
+    monkeypatch.setenv("INVOCATION_ID", "abc")
+    assert restart_service()
+    assert started == [["systemctl", "--user", "--no-block", "restart", "pi-face-greeter"]]
