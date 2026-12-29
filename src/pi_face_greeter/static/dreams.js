@@ -33,8 +33,8 @@ const DREAMS = [
 const dreams = {
   bubble: document.getElementById("dream"),
   text: document.getElementById("dream-text"),
-  everyMs: 45_000,
-  showMs: 12_000,
+  everyMs: 20_000,
+  showMs: 7_000,
   queue: [],
   timer: null,
   hideTimer: null,
