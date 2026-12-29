@@ -168,7 +168,8 @@ def test_pages_and_scripts_are_revalidated(client: TestClient) -> None:
 
 def test_face_page_scripts_all_load(client: TestClient) -> None:
     scripts = re.findall(r'src="(/static/[^"]+)"', client.get("/").text)
-    assert any("/dreams.js" in script for script in scripts)
+    for name in ("dreams.js", "chat.js"):
+        assert any(f"/{name}" in script for script in scripts), name
     for script in scripts:
         assert client.get(script).status_code == 200, script
 

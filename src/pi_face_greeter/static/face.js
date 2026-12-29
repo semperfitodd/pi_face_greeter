@@ -23,7 +23,6 @@ const WAKING = [
 ];
 /** Eyes creep open, a yawn, a blink, a look around; then she nods off again and it repeats. */
 const WAKING_LOOP_FROM = 0.9;
-const CAPTION_SECONDS = 8;
 
 const body = document.body;
 const faceSvg = document.getElementById("face");
@@ -31,8 +30,6 @@ const consoleBox = document.getElementById("console");
 const pupils = [...document.querySelectorAll(".pupil")];
 const lids = [...document.querySelectorAll(".lid")];
 const mouthPath = document.getElementById("mouth");
-const heard = document.getElementById("heard");
-const said = document.getElementById("said");
 const statusLine = document.getElementById("status");
 
 const face = {
@@ -45,7 +42,6 @@ const face = {
   lid: 0,
   nextBlink: performance.now() + 3000,
   blinkStart: null,
-  captionTimer: null,
 };
 
 function setState(event) {
@@ -53,6 +49,7 @@ function setState(event) {
   face.state = event.state;
   body.dataset.state = event.state;
   statusLine.textContent = event.detail || "";
+  chat.onState(event.state);
   if (event.state === "matrix" || event.state === "updating") matrix.start();
   else matrix.stop();
   if (event.state === "sleeping") dreams.start();
@@ -72,34 +69,14 @@ function onFaces(event) {
   face.lookTarget = { x: -(cx - 0.5) * 2, y: (cy - 0.45) * 2 };
 }
 
-function showCaption(element, text) {
-  element.textContent = text;
-  clearTimeout(face.captionTimer);
-  face.captionTimer = setTimeout(() => {
-    heard.textContent = "";
-    said.textContent = "";
-  }, CAPTION_SECONDS * 1000);
-}
-
-function onTranscript(event) {
-  const last = event.lines[event.lines.length - 1];
-  if (!last) return;
-  if (last.who === "user") {
-    said.textContent = "";
-    showCaption(heard, last.text);
-  } else {
-    showCaption(said, last.text);
-  }
-}
-
 function handle(event) {
   switch (event.type) {
     case "state": setState(event); break;
     case "mouth": face.mouthTarget = event.level; break;
     case "faces": onFaces(event); break;
-    case "transcript": onTranscript(event); break;
+    case "transcript": chat.onTranscript(event.lines); break;
     case "console": consoleBox.textContent = event.lines.join("\n"); break;
-    case "partial": showCaption(heard, event.text); break;
+    case "partial": chat.onPartial(event.text); break;
   }
 }
 

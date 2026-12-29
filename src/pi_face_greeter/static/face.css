@@ -97,16 +97,17 @@ body[data-state="sleeping"] #zzz text:nth-child(3) { animation-delay: 1.2s; }
 #dream.showing { opacity: 1; }
 body[data-state="sleeping"] #dream { transition: opacity 1.2s; }
 #dream circle { fill: #1b2540; stroke: #8fa0c4; stroke-width: 2; }
-#dream-box { display: flex; height: 100%; align-items: center; justify-content: center; }
+#dream-box { display: flex; height: 100%; align-items: center; }
 #dream-text {
   margin: 0;
-  padding: 14px 32px;
+  box-sizing: content-box;
+  padding: 6px 16px;
   border: 2px solid #8fa0c4;
-  border-radius: 48px;
+  border-radius: 28px;
   background: #1b2540;
   color: var(--eye);
-  font-size: 30px;
-  line-height: 1.25;
+  font-size: 19px;
+  line-height: 1.2;
   text-align: center;
   text-wrap: balance;
 }
@@ -117,19 +118,34 @@ body[data-state="sleeping"] #dream { transition: opacity 1.2s; }
   50% { opacity: 1; transform: translateY(-8px); }
 }
 
-#caption {
-  position: absolute;
-  left: 5%;
-  right: 5%;
-  bottom: 2%;
-  text-align: center;
-  font-size: clamp(14px, 3.2vh, 32px);
-  line-height: 1.3;
+#chat-corner { display: flex; height: 100%; align-items: flex-end; justify-content: flex-end; }
+#chat {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 5px;
+  width: 100%;
+  max-height: 100%;
+  padding: 8px;
+  overflow: hidden;
+  border: 1px solid #2a3a5c;
+  border-radius: 16px;
+  background: #0f1729;
 }
-
-#caption p { margin: 0.2em 0; min-height: 1.3em; transition: opacity 0.4s; }
-#heard { color: #9fb0d0; font-style: italic; }
-#said { color: var(--eye); }
+#chat:empty { display: none; }
+#chat p {
+  flex: none;
+  max-width: 86%;
+  margin: 0;
+  padding: 5px 11px;
+  border-radius: 14px;
+  font-size: 15px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+#chat .bot { align-self: flex-start; border-bottom-left-radius: 4px; background: #2563c9; color: #ffffff; }
+#chat .user { align-self: flex-end; border-bottom-right-radius: 4px; background: #3ddc97; color: #06281a; }
+#chat .hearing { opacity: 0.65; }
 
 #status {
   position: absolute;

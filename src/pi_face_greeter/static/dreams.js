@@ -53,8 +53,19 @@ const dreams = {
 
   show() {
     this.text.replaceChildren(...this.render(this.next()));
+    this.hugText();
     this.bubble.classList.add("showing");
     this.hideTimer = setTimeout(() => this.bubble.classList.remove("showing"), this.showMs);
+  },
+
+  /** Wrapped text otherwise leaves its box as wide as it can be. */
+  hugText() {
+    const { text } = this;
+    text.style.width = "";
+    const words = document.createRange();
+    words.selectNodeContents(text);
+    const scale = text.offsetWidth / text.getBoundingClientRect().width;
+    text.style.width = `${Math.ceil(words.getBoundingClientRect().width * scale) + 1}px`;
   },
 
   next() {
