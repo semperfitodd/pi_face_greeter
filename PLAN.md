@@ -209,7 +209,7 @@ src/pi_face_greeter/
 - **Hardware:** the EMEET OfficeCore M0 Plus USB speakerphone, with built-in echo cancellation.
 - Switch the mic from half duplex to full duplex: VAD keeps running while the robot speaks; real speech stops TTS playback and cancels the in-flight Claude stream.
 - **Done when:** you can say "stop" or start a new question mid-sentence and it yields within ~300 ms.
-- **Done ✅:** the EMEET cancels its own echo: with the robot talking at its normal volume the mic stays at room level and Moonshine hears nothing, while a person talking over it comes through. So one speech stream (`audio_in.Hearing`) stays open while the robot thinks and talks; the first real words stop playback, close the Claude stream (history keeps only what was said plus "[cut off by the user]"), and become the next turn. Hums like "mm-hmm" don't count. A tap still cuts it off, with a chime. `audio_in.interrupt_by_voice` turns talking over it off.
+- **Done ✅ (live voice test passed 2026-12-31):** the EMEET cancels its own echo: with the robot talking at its normal volume the mic stays at room level and Moonshine hears nothing, while a person talking over it comes through. So one speech stream (`audio_in.Hearing`) stays open while the robot thinks and talks; the first real words stop playback, close the Claude stream (history keeps only what was said plus "[cut off by the user]"), and become the next turn. Hums like "mm-hmm" don't count. A tap still cuts it off, with a chime. `audio_in.interrupt_by_voice` turns talking over it off.
 
 ### Step 16 — Hailo AI HAT+ acceleration
 - **Hardware:** Raspberry Pi AI HAT+ (Hailo-8L 13 TOPS is plenty; Hailo-8 26 TOPS for headroom) on the Pi 5 PCIe connector. Check clearance with the active cooler and the DSI ribbon.
