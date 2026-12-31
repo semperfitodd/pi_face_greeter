@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Freyja body review</title>
+<meta name="claude:search" content="Interactive 3D review of a retro 8-bit desk robot case for 3D printing. Turn the model, look inside at the cables, change face tilt and colors, step through the screw-free assembly. White, black and gray on warm gray, like an 80s game console.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&family=Silkscreen&display=swap">
+<link rel="stylesheet" href="page.css">
+</head><body>
+<section class="band stage">
+<div><h1>Freyja body review</h1><p>Drag to turn her.</p><div id="view"><p id="note">Loading the model…</p></div></div>
+<div>
+<div id="opts">
+<fieldset><legend>Show</legend><div class="pick" id="p-view"></div></fieldset>
+<fieldset><legend>Face tilt</legend><div class="pick" id="p-tilt"></div></fieldset>
+<fieldset><legend>Colors</legend><div class="pick" id="p-color"></div></fieldset>
+<fieldset><legend><label for="explode">Pull apart</label></legend><input type="range" id="explode" min="0" max="100" value="0"></fieldset>
+</div>
+<div class="read"><div><b id="r-height"></b>tall, without the antenna</div><div><b id="r-tip"></b>push on the screen before she tips</div></div>
+<p id="why"></p>
+</div></section>
+<section class="band dark" id="assembly"><h2>Everything slides in from the back</h2>
+<p>The body door holds the legs, arms, neck and speaker. The back of the head holds the screen, camera and Pi. Two gray sliders lock the door, and the antenna is the pin that locks the head. There are no screws and no glue.</p>
+<div class="steps" id="steps"></div></section>
+<section class="band white" id="cables"><h2>All four cables have a route</h2>
+<p>The Pi sits in the head, right behind the screen, so both ribbons stay in the head. Only the speaker cable and the power lead pass through the neck. Choose “Cables and insides” above to see them.</p>
+<table class="stack"><thead><tr><th>Cable</th><th>Uses</th><th>Length</th><th>Route</th></tr></thead><tbody id="cablerows"></tbody></table></section>
+<section class="band" id="why-this"><h2>Why it is built this way</h2><div class="two" id="choices"></div></section>
+<section class="band white" id="ideas"><h2>Easy to add later</h2><div class="two" id="ideaslist"></div></section>
+<section class="band" id="parts"><h2>Printed parts</h2>
+<p>About 25 hours and 760 g in all, sliced for the K2 at 0.20 mm layers, 3 walls and 15% infill, with supports off. Color changes add a little more.</p>
+<table class="stack"><thead><tr><th>Part</th><th>Material</th><th>Time</th><th>Plastic</th><th>How it prints</th></tr></thead><tbody id="partrows"></tbody></table></section>
+<section class="band white" id="unproven"><h2>Not proven yet</h2><div class="two" id="open"></div></section>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="content.js"></script>
+<script src="viewer.js"></script>
+</body></html>

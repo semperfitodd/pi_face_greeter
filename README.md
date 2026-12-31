@@ -29,6 +29,25 @@ Then open `http://<pi-address>:8000/admin`, log in, and follow **Finish setting 
 - Check the speakerphone: `.venv/bin/pgf test-audio` (the mic doesn't hear her voice), then `.venv/bin/pgf listen` (it hears yours). Volume and "Interrupt by talking" are on the admin page.
 - Forgot the PIN, or want to redo the questions: `.venv/bin/pgf setup` on the Pi.
 
+## Body (fit test first)
+
+| Path | What |
+|------|------|
+| `hardware/cartridge/cartridge.scad` | The 8-bit body; open it to see every part, `tilt` is in `params.scad` |
+| `hardware/cartridge/cables.scad` | Routes of the screen, camera, speaker and power cables |
+| `hardware/cartridge/camera_mount.scad`, `pi_tray.scad` | Fit-tested mounts, kept exactly as printed |
+| `hardware/cartridge/fit_test.scad` | Small corners of the real parts that try every joint first |
+| `hardware/cartridge/check_design.py` | Clash, slide-in, locking, cable length, tipping and overhang checks |
+| `hardware/cartridge/export_prints.py` | Writes every part and the fit test plate as STLs, turned the way they print |
+| `hardware/cartridge/review/` | 3D review page and the scripts that export its models |
+
+The command for each script is at the top of its file. Run them from `hardware/cartridge`.
+
+```bash
+brew install --cask openscad@snapshot
+openscad hardware/cartridge/cartridge.scad
+```
+
 ## Develop on Mac
 
 ```bash
