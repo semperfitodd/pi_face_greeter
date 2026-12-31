@@ -2,10 +2,12 @@ import io
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
+from moonshine_voice.transcriber import LineCompleted, LineStarted
 
 from pi_face_greeter import audio_in
 from pi_face_greeter.audio_in import (
@@ -13,10 +15,10 @@ from pi_face_greeter.audio_in import (
     SAMPLE_RATE,
     AudioInError,
     ChunkCallback,
+    Hearing,
     Microphone,
     MoonshineRecognizer,
     Samples,
-    level,
     to_float,
 )
 from pi_face_greeter.config import AudioInConfig, AudioOutConfig
@@ -29,13 +31,9 @@ def pcm_bytes(values: list[int]) -> bytes:
     return np.array(values, dtype="<i2").tobytes()
 
 
-def test_to_float_and_level() -> None:
+def test_to_float() -> None:
     samples = to_float(pcm_bytes([0, 16384, -32768]))
     np.testing.assert_allclose(samples, [0.0, 0.5, -1.0])
-    assert level(np.zeros(10, dtype=np.float32)) == 0.0
-    assert level(np.array([], dtype=np.float32)) == 0.0
-    assert 0 < level(np.full(10, 0.05, dtype=np.float32)) < level(np.full(10, 0.1, np.float32))
-    assert level(np.ones(10, dtype=np.float32)) == 1.0
 
 
 class FakeProcess:
@@ -85,37 +83,12 @@ def test_microphone_command_and_chunks(fake_pwcat: dict[str, Any]) -> None:
     assert f"--rate={SAMPLE_RATE}" in fake_pwcat["command"]
     assert "--target=usb-mic" in fake_pwcat["command"]
     assert [len(c) for c in received] == [CHUNK_SAMPLES] * 3
-    assert mic.level > 0
     assert mic.last_chunk_at > 0
     assert fake_pwcat["process"].killed
 
 
 def test_default_target_omitted(fake_pwcat: dict[str, Any]) -> None:
     assert not any(a.startswith("--target") for a in Microphone(None).command())
-
-
-def test_muted_chunks_are_dropped(fake_pwcat: dict[str, Any]) -> None:
-    fake_pwcat["data"] = chunk_bytes(1000, 2)
-    received: list[Samples] = []
-    mic = Microphone(None)
-    mic.subscribe(received.append)
-    mic.mute()
-    with mic:
-        run_until_drained(mic)
-    assert received == []
-    assert mic.level == 0.0
-
-
-def test_wake_word_can_hear_while_muted(fake_pwcat: dict[str, Any]) -> None:
-    fake_pwcat["data"] = chunk_bytes(1000, 2)
-    always: list[Samples] = []
-    mic = Microphone(None)
-    mic.subscribe(always.append, while_muted=True)
-    mic.mute()
-    with mic:
-        run_until_drained(mic)
-    assert len(always) == 2
-    assert mic.level == 0.0
 
 
 def test_unsubscribe_and_failing_subscriber(fake_pwcat: dict[str, Any]) -> None:
@@ -173,18 +146,6 @@ class ReplayMicrophone:
             time.sleep(CHUNK_SAMPLES / SAMPLE_RATE / 4)
 
 
-class RecordingHooks:
-    def __init__(self) -> None:
-        self.started = 0
-        self.partials: list[str] = []
-
-    def on_speech_start(self) -> None:
-        self.started += 1
-
-    def on_partial(self, text: str) -> None:
-        self.partials.append(text)
-
-
 def speech_clip(text: str) -> Samples:
     from pi_face_greeter.audio_out import Synthesizer
 
@@ -204,13 +165,18 @@ speech_models_present = pytest.mark.skipif(
 @speech_models_present
 def test_real_moonshine_transcribes_speech() -> None:
     recognizer = MoonshineRecognizer(AudioInConfig(), REPO_MODELS)
-    hooks = RecordingHooks()
+    partials: list[str] = []
     mic = ReplayMicrophone(speech_clip("What's on my calendar for tomorrow afternoon?"))
-    utterance = recognizer.listen(mic, AudioInConfig(), hooks, ["Freyja"])  # type: ignore[arg-type]
+
+    def heard(text: str) -> bool:
+        partials.append(text)
+        return True
+
+    utterance = recognizer.listen(mic, AudioInConfig(), heard, ["Freyja"]).wait()  # type: ignore[arg-type]
     assert utterance is not None
     assert "calendar" in utterance.text.lower()
     assert "tomorrow" in utterance.text.lower()
-    assert hooks.started == 1
+    assert partials[-1] == utterance.text
     assert mic.callbacks == []
 
 
@@ -219,4 +185,58 @@ def test_real_moonshine_times_out_on_silence() -> None:
     recognizer = MoonshineRecognizer(AudioInConfig(), REPO_MODELS)
     mic = ReplayMicrophone(np.zeros(SAMPLE_RATE, dtype=np.float32))
     config = AudioInConfig(start_timeout_seconds=1.0)
-    assert recognizer.listen(mic, config, RecordingHooks(), ()) is None  # type: ignore[arg-type]
+    assert recognizer.listen(mic, config).wait() is None  # type: ignore[arg-type]
+
+
+class FakeStream:
+    def __init__(self) -> None:
+        self.stops = 0
+
+    def add_listener(self, listener: Any) -> None:
+        self.emit = listener
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        self.stops += 1
+
+    def close(self) -> None:
+        pass
+
+
+def line(words: str) -> Any:
+    return SimpleNamespace(text=words, duration=1.0)
+
+
+def hearing(heard: Any = lambda _: True, **config: float) -> tuple[Hearing, FakeStream]:
+    stream = FakeStream()
+    settings = AudioInConfig(**{"start_timeout_seconds": 0.05, **config})  # type: ignore[arg-type]
+    return Hearing(stream, Microphone(None), settings, heard), stream
+
+
+def test_hearing_keeps_what_was_said_before_waiting() -> None:
+    ear, stream = hearing()
+    stream.emit(LineStarted(line(""), 1))
+    stream.emit(LineCompleted(line("Stop."), 1))
+    stream.emit(LineCompleted(line("Later words."), 1))
+    utterance = ear.wait()
+    assert utterance is not None and utterance.text == "Stop."
+    ear.close()
+    assert stream.stops == 1
+
+
+def test_hearing_ignores_noise_and_what_does_not_count() -> None:
+    ear, stream = hearing(lambda text: text != "Mm.")
+    for words in ("", "Mm."):
+        stream.emit(LineStarted(line(words), 1))
+        stream.emit(LineCompleted(line(words), 1))
+    assert ear.wait() is None
+
+
+def test_hearing_waits_for_a_line_already_under_way() -> None:
+    ear, stream = hearing(max_utterance_seconds=5)
+    stream.emit(LineStarted(line(""), 1))
+    threading.Timer(0.2, lambda: stream.emit(LineCompleted(line("Hi there."), 1))).start()
+    utterance = ear.wait()
+    assert utterance is not None and utterance.text == "Hi there."

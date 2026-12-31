@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -19,7 +19,6 @@ logger = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16_000
 CHUNK_SAMPLES = 1_600
-LEVEL_GAIN = 8.0
 STT_UPDATE_INTERVAL = 0.2
 MOONSHINE_DIR = "moonshine"
 
@@ -35,28 +34,19 @@ def to_float(raw: bytes) -> Samples:
     return np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
 
 
-def level(samples: Samples) -> float:
-    if samples.size == 0:
-        return 0.0
-    return min(1.0, float(np.sqrt(np.mean(samples**2))) * LEVEL_GAIN)
-
-
 class Microphone:
     """Reads 100 ms chunks from `pw-cat --record` and hands them to subscribers.
 
-    While muted (the robot is talking) chunks only reach subscribers that asked for them,
-    so speech recognition never hears the robot itself.
+    It stays open while the robot talks, so it needs a speakerphone that cancels its own echo.
     """
 
     def __init__(self, target: str | None) -> None:
         self._target = target
         self._process: subprocess.Popen[bytes] | None = None
         self._thread: threading.Thread | None = None
-        self._subscribers: list[tuple[ChunkCallback, bool]] = []
+        self._subscribers: list[ChunkCallback] = []
         self._lock = threading.Lock()
-        self._muted = threading.Event()
         self._stopping = threading.Event()
-        self.level = 0.0
         self.last_chunk_at = 0.0
 
     def command(self) -> list[str]:
@@ -105,24 +95,14 @@ class Microphone:
     def is_running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def mute(self) -> None:
-        self._muted.set()
-        self.level = 0.0
-
-    def unmute(self) -> None:
-        self._muted.clear()
-
-    def subscribe(
-        self, callback: ChunkCallback, *, while_muted: bool = False
-    ) -> Callable[[], None]:
-        entry = (callback, while_muted)
+    def subscribe(self, callback: ChunkCallback) -> Callable[[], None]:
         with self._lock:
-            self._subscribers.append(entry)
+            self._subscribers.append(callback)
 
         def unsubscribe() -> None:
             with self._lock:
-                if entry in self._subscribers:
-                    self._subscribers.remove(entry)
+                if callback in self._subscribers:
+                    self._subscribers.remove(callback)
 
         return unsubscribe
 
@@ -132,14 +112,11 @@ class Microphone:
         size = CHUNK_SAMPLES * 2
         while raw := stdout.read(size):
             self.last_chunk_at = time.monotonic()
-            muted = self._muted.is_set()
             with self._lock:
-                subscribers = [cb for cb, always in self._subscribers if always or not muted]
+                subscribers = list(self._subscribers)
             if not subscribers:
                 continue
             samples = to_float(raw)
-            if not muted:
-                self.level = level(samples)
             for callback in subscribers:
                 try:
                     callback(samples)
@@ -155,28 +132,78 @@ class Utterance:
     duration: float
 
 
-class SpeechHooks(Protocol):
-    def on_speech_start(self) -> None: ...
-
-    def on_partial(self, text: str) -> None: ...
+Heard = Callable[[str], bool]
+"""Gets the words so far each time they change; False means they don't count as speech."""
 
 
-class NoHooks:
-    def on_speech_start(self) -> None:
-        pass
+class Hearing:
+    """Listens from the moment it's created until one utterance is complete.
 
-    def on_partial(self, text: str) -> None:
-        pass
+    It can be opened while the robot is still talking: `wait()` then returns what was said over
+    it, or carries on listening.
+    """
 
+    def __init__(
+        self, stream: Any, microphone: Microphone, config: AudioInConfig, heard: Heard
+    ) -> None:
+        self._stream = stream
+        self._config = config
+        self._heard = heard
+        self._changed = threading.Condition()
+        self._line_started_at: float | None = None
+        self._utterance: Utterance | None = None
+        self._feeding = threading.Lock()
+        self._open = True
+        stream.add_listener(self._on_event)
+        stream.start()
+        self._unsubscribe = microphone.subscribe(self._feed)
 
-class Recognizer(Protocol):
-    def listen(
-        self,
-        microphone: Microphone,
-        config: AudioInConfig,
-        hooks: SpeechHooks,
-        keyterms: Sequence[str],
-    ) -> Utterance | None: ...
+    def _feed(self, chunk: Samples) -> None:
+        with self._feeding:
+            if self._open:
+                self._stream.add_audio(chunk.tolist())
+
+    def _on_event(self, event: Any) -> None:
+        from moonshine_voice.transcriber import LineCompleted, LineStarted, LineTextChanged
+
+        if self._utterance is not None:
+            return
+        if isinstance(event, LineStarted):
+            with self._changed:
+                self._line_started_at = time.monotonic()
+                self._changed.notify_all()
+        elif isinstance(event, LineTextChanged | LineCompleted):
+            text = event.line.text.strip()
+            counts = bool(text) and self._heard(text)
+            if isinstance(event, LineCompleted):
+                with self._changed:
+                    self._line_started_at = None
+                    if counts:
+                        self._utterance = Utterance(text, event.line.duration)
+                    self._changed.notify_all()
+
+    def wait(self) -> Utterance | None:
+        """The utterance, or None if nobody starts talking in time. Closes the stream."""
+        give_up_at = time.monotonic() + self._config.start_timeout_seconds
+        with self._changed:
+            while self._utterance is None:
+                limit = give_up_at
+                if self._line_started_at is not None:
+                    limit = self._line_started_at + self._config.max_utterance_seconds
+                remaining = limit - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._changed.wait(remaining)
+        self.close()
+        return self._utterance
+
+    def close(self) -> None:
+        self._unsubscribe()
+        with self._feeding:
+            if self._open:
+                self._open = False
+                self._stream.stop()
+                self._stream.close()
 
 
 def moonshine_model(config: AudioInConfig, models_path: Path, download: bool) -> tuple[str, Any]:
@@ -195,8 +222,6 @@ def moonshine_model(config: AudioInConfig, models_path: Path, download: bool) ->
 
 
 class MoonshineRecognizer:
-    """One utterance per `listen()`: waits for speech to start, returns the completed line."""
-
     def __init__(self, config: AudioInConfig, models_path: Path) -> None:
         from moonshine_voice import Transcriber
 
@@ -218,50 +243,14 @@ class MoonshineRecognizer:
         self,
         microphone: Microphone,
         config: AudioInConfig,
-        hooks: SpeechHooks,
+        heard: Heard = lambda _: True,
         keyterms: Sequence[str] = (),
-    ) -> Utterance | None:
-        from moonshine_voice.transcriber import LineCompleted, LineStarted, LineTextChanged
-
+    ) -> Hearing:
         with self._lock:
             self._transcriber.set_keyterms(list(keyterms) or None)
-        stream = self._transcriber.create_stream(STT_UPDATE_INTERVAL)
-        started = threading.Event()
-        completed: list[Utterance] = []
-        finished = threading.Event()
-
-        def on_event(event: Any) -> None:
-            if isinstance(event, LineStarted) and not started.is_set():
-                started.set()
-                hooks.on_speech_start()
-            elif isinstance(event, LineTextChanged) and not finished.is_set():
-                hooks.on_partial(event.line.text.strip())
-            elif isinstance(event, LineCompleted) and event.line.text.strip():
-                completed.append(Utterance(event.line.text.strip(), event.line.duration))
-                finished.set()
-
-        feeding = threading.Lock()
-        open_for_audio = True
-
-        def feed(chunk: Samples) -> None:
-            with feeding:
-                if open_for_audio:
-                    stream.add_audio(chunk.tolist())
-
-        stream.add_listener(on_event)
-        stream.start()
-        unsubscribe = microphone.subscribe(feed)
-        try:
-            if not started.wait(config.start_timeout_seconds):
-                return None
-            finished.wait(config.max_utterance_seconds)
-        finally:
-            unsubscribe()
-            with feeding:
-                open_for_audio = False
-                stream.stop()
-                stream.close()
-        return completed[0] if completed else None
+        return Hearing(
+            self._transcriber.create_stream(STT_UPDATE_INTERVAL), microphone, config, heard
+        )
 
 
 def download_stt_model(config: AudioInConfig, models_path: Path) -> str:

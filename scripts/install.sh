@@ -40,6 +40,15 @@ if [[ ! -d .venv ]]; then
 fi
 uv sync --locked
 
+echo "==> Speakerphone"
+for default in SINK SOURCE; do
+  if wpctl inspect "@DEFAULT_AUDIO_$default@" 2>/dev/null | grep -q 'node.name = "alsa_.*\.usb-'; then
+    echo "    ${default,,}: USB"
+  else
+    echo "    Warning: the default audio ${default,,} isn't a USB device. Plug in the speakerphone." >&2
+  fi
+done
+
 echo "==> Local config"
 if [[ ! -f .env ]]; then
   cp .env.example .env

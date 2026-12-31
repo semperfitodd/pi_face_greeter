@@ -32,8 +32,7 @@ Roughly 6,800 lines across ~45 modules. Most of it gets replaced, not upgraded.
 | Desktop | labwc (Wayland), signed in as `todd`; SSH key auth from the Mac works (`todd@192.168.1.124`) |
 | Display | **HDMI: Samsung C43J89x, 3840×1200** (the DSI 5" isn't connected), so the face UI must scale from 800×480 to ultrawide |
 | Camera | Camera Module 3 (imx708) detected on CSI |
-| Speaker | card 3: JMTek "USB PnP Audio Device" (playback + capture) |
-| Mic | card 2: TI PCM2902 "USB PnP Sound Device" (capture only) |
+| Speaker and mic | EMEET OfficeCore M0 Plus USB speakerphone (since 2026-12-31): 48 kHz stereo out, 16 kHz mono in, built-in echo cancellation |
 | apt packages | `python3-picamera2` 0.3.39, `python3-opencv` 4.10.0 (has YuNet/SFace), `chromium` 156 |
 | Not installed | uv, Hailo driver (no `/dev/hailo*`), no greeter systemd unit, no labwc autostart |
 | Leftovers from v1 | Ollama + `llama3.2:1b` (1.3 GB) and `~/greeter.log`; removed in Step 12. The v1 checkout is gone from the Pi, so there are no enrolled photos to migrate. |
@@ -150,11 +149,11 @@ src/pi_face_greeter/
 - **Done ✅:** `audio_out.py` plays through PipeWire (`pw-cat`), so the default USB speaker and its volume are used (ALSA `default` is HDMI on this Pi). Piper 1.9 with `en_US-lessac-high`, pinned and SHA-checked; real-time factor 0.61 on the Pi, first sentence starts in 0.55 s. Sentence streaming, a 20 ms mouth-level callback, a listening chime, and `pgf say`.
 
 ### Step 8 — Voice in (VAD + STT)
-- Mic stream at 16 kHz mono; **mic is muted while the robot speaks** (half duplex, so it never hears itself; Step 15 adds barge-in).
+- Mic stream at 16 kHz mono; the mic stays open while the robot speaks (Step 15).
 - Benchmark Moonshine (tiny/small streaming) against faster-whisper on the Pi with your voice; keep the winner and delete the other.
 - End-of-utterance detection from the STT's VAD, with one `silence_seconds` setting instead of the current five knobs.
 - **Done when:** `pgf test-mic` transcribes a spoken sentence on the Pi in under ~1 s after you stop talking.
-- **Done ✅:** Moonshine `small` streaming won the Pi benchmark over faster-whisper and was kept; it has its own VAD, so there are no silence knobs. `audio_in.py` records through PipeWire with mute while speaking; name keyterms bias recognition. `pgf listen` and `pgf test-audio` (speaker → mic loopback) both pass on the Pi.
+- **Done ✅:** Moonshine `small` streaming won the Pi benchmark over faster-whisper and was kept; it has its own VAD, so there are no silence knobs. `audio_in.py` records through PipeWire; name keyterms bias recognition. `pgf listen` transcribes you; `pgf test-audio` checks the mic does not hear the robot.
 
 ### Step 9 — Brain (Claude)
 - `anthropic` SDK (latest), model `claude-haiku-5-5`, streaming, prompt caching on the system prompt.
@@ -204,14 +203,13 @@ src/pi_face_greeter/
 - Store the trained model in `data/models/` (gitignored); keep the training notebook or script in `scripts/`.
 - **Done when:** "Hey Freyja" from across the room triggers reliably, with fewer than one false trigger per day.
 - **Done ✅ (runtime; the "Hey Freyja" model itself still needs training):** openWakeWord won (microWakeWord targets ESP32; its notebook is broken). PyPI's openWakeWord 0.6 needs `tflite-runtime`, which has no Python 3.13 build, so `wake.py` runs its three ONNX models (mel spectrogram → speech embedding → wake word) directly on onnxruntime with checksummed downloads, no new dependencies. It listens only while the robot is idle; a hit acts like a tap. On the Pi it costs about 5% of one core, and the speaker→mic loopback test detects "Hey Jarvis" (the stock model in use until training) while ignoring other speech. `pgf test-wake` prints live detections for tuning `wake.threshold`.
-- **Training "Hey Freyja" — Done ✅ (live voice test passed; family voices still untested):** free Colab had no GPU and dropped the run, so it was trained on the Mac (M5 Pro, about 15 min end to end) from the alfiedennen/openwakeword-colab-2026 notebook, ported to a script with fixes for macOS (CPU clip generation, `torchaudio.load`/`info` shims, a hand-written CMU pronunciation for "Freyja" because DeepPhonemizer's download is gone, FMA from its Hugging Face mirror). Phrases "hey freyja"/"hey freya"; about 30% of the negatives are the robot's own self-introductions ("I'm Freyja…") and near-misses ("hey friend", "hey Fred"). The shipped model is the stock one-layer network trained with those negatives: a live test by voice woke on every "Hey Freyja" (0.81–1.00) and stayed under threshold during normal talk. A three-layer network looked perfect on synthetic clips but heard nothing through the real speaker→mic, so bigger was worse. The model still reacts to "Freyja" on its own and sometimes to "hey friend", so `speak()` keeps the wake word deaf during sentences that contain the assistant's name, and `WakeWord.enable()` no longer resets the model when it is already listening. If false wakes become a problem, retrain with real recordings of the family. The Pi runs it via `wake.model: hey_freyja.onnx` in its local config.
+- **Training "Hey Freyja" — Done ✅ (live voice test passed; family voices still untested):** free Colab had no GPU and dropped the run, so it was trained on the Mac (M5 Pro, about 15 min end to end) from the alfiedennen/openwakeword-colab-2026 notebook, ported to a script with fixes for macOS (CPU clip generation, `torchaudio.load`/`info` shims, a hand-written CMU pronunciation for "Freyja" because DeepPhonemizer's download is gone, FMA from its Hugging Face mirror). Phrases "hey freyja"/"hey freya"; about 30% of the negatives are the robot's own self-introductions ("I'm Freyja…") and near-misses ("hey friend", "hey Fred"). The shipped model is the stock one-layer network trained with those negatives: a live test by voice woke on every "Hey Freyja" (0.81–1.00) and stayed under threshold during normal talk. A three-layer network looked perfect on synthetic clips but heard nothing through the real speaker→mic, so bigger was worse. The model still reacts to "Freyja" on its own and sometimes to "hey friend", so it only listens while the robot is idle, and `WakeWord.enable()` no longer resets the model when it is already listening. If false wakes become a problem, retrain with real recordings of the family. The Pi runs it via `wake.model: hey_freyja.onnx` in its local config.
 
 ### Step 15 — Barge-in (interrupt the robot)
-- **Hardware:** a USB speakerphone with built-in echo cancellation (e.g. a Jabra Speak or Anker PowerConf class device) replaces the separate USB mic and speaker.
+- **Hardware:** the EMEET OfficeCore M0 Plus USB speakerphone, with built-in echo cancellation.
 - Switch the mic from half duplex to full duplex: VAD keeps running while the robot speaks; real speech stops TTS playback and cancels the in-flight Claude stream.
-- Fall back to half duplex automatically if no echo-cancelling device is detected.
 - **Done when:** you can say "stop" or start a new question mid-sentence and it yields within ~300 ms.
-- **Done ✅ (wake-word interrupt needs a physical test):** tested software echo cancellation (PipeWire `module-echo-cancel`, WebRTC) on the Pi first. It cut fan noise by about 27 dB but left enough echo that Moonshine heard phantom phrases while the robot spoke, and it garbled real speech ("Can you tell me what the weather…" came out wrong), so it was dropped and listening stays half duplex. Barge-in is a tap on the face or the wake word while the robot talks (`wake.while_speaking`): playback stops, the Claude stream is closed, history keeps only what was said plus "[cut off by the user]", a chime plays, and it listens again. A full-duplex "say stop" waits for an echo-cancelling speakerphone.
+- **Done ✅:** the EMEET cancels its own echo: with the robot talking at its normal volume the mic stays at room level and Moonshine hears nothing, while a person talking over it comes through. So one speech stream (`audio_in.Hearing`) stays open while the robot thinks and talks; the first real words stop playback, close the Claude stream (history keeps only what was said plus "[cut off by the user]"), and become the next turn. Hums like "mm-hmm" don't count. A tap still cuts it off, with a chime. `audio_in.interrupt_by_voice` turns talking over it off.
 
 ### Step 16 — Hailo AI HAT+ acceleration
 - **Hardware:** Raspberry Pi AI HAT+ (Hailo-8L 13 TOPS is plenty; Hailo-8 26 TOPS for headroom) on the Pi 5 PCIe connector. Check clearance with the active cooler and the DSI ribbon.
@@ -243,11 +241,10 @@ src/pi_face_greeter/
 
 ---
 
-## Shopping list (for Steps 15–17)
+## Shopping list (for Steps 16–17)
 
 | Item | For | Notes |
 |------|-----|-------|
-| USB speakerphone with echo cancellation | Step 15 | Replaces the USB sound card, speaker, and mic |
 | Raspberry Pi AI HAT+ (Hailo-8L or Hailo-8) | Step 16 | Plus a stacking header if the cooler or other parts collide |
 | PCA9685 16-channel servo driver | Step 17 | I2C, 5 V servo power input |
 | 2× micro servos (SG90/MG90S) + pan/tilt bracket | Step 17 | MG90S (metal gear) is quieter and lasts longer |

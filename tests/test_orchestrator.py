@@ -11,13 +11,14 @@ from test_brain import FakeClient, response, text, tool_use
 from test_camera import FakeCamera
 
 from pi_face_greeter import orchestrator as orch
-from pi_face_greeter.audio_in import Utterance
+from pi_face_greeter.audio_in import Heard, Utterance
 from pi_face_greeter.brain import OFFLINE_LINE, Brain
 from pi_face_greeter.config import CameraConfig, Config, load_config
 from pi_face_greeter.events import EventBus
 from pi_face_greeter.orchestrator import (
     GOODBYE,
     GOODNIGHT,
+    HUM,
     WAKE_PHRASE,
     Orchestrator,
     Stop,
@@ -63,8 +64,20 @@ class FakeListener:
         self.on_listen = on_listen
         self.keyterms: list[Sequence[str]] = []
 
-    def listen(self, keyterms: Sequence[str]) -> Utterance | None:
+        self.heard: Heard = lambda _: True
+        self.open = False
+
+    def listen(self, keyterms: Sequence[str], heard: Heard) -> "FakeListener":
+        assert not self.open, "one stream at a time"
+        self.open = True
         self.keyterms.append(keyterms)
+        self.heard = heard
+        return self
+
+    def close(self) -> None:
+        self.open = False
+
+    def wait(self) -> Utterance | None:
         self.on_listen()
         said = self.script.pop(0) if self.script else None
         return Utterance(said, 1.0) if said else None
@@ -81,7 +94,6 @@ class Clock:
 @pytest.fixture(autouse=True)
 def no_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(orch, "HAPPY_SECONDS", 0.0)
-    monkeypatch.setattr(orch, "ECHO_TAIL_SECONDS", 0.0)
     for name in ("WAKING", "GLITCHING", "MATRIX", "SHAKING"):
         monkeypatch.setattr(orch, f"{name}_SECONDS", 0.0)
 
@@ -340,17 +352,8 @@ def test_wake_word_listens_only_while_idle(config: Config, store: Store) -> None
     assert wake.idle.acquire(timeout=5)
     orchestrator.events.put(Stop())
     worker.join(5)
-    assert wake.calls == ["enable", "disable", "enable", "disable", "enable", "disable"]
+    assert wake.calls == ["enable", "disable", "enable", "disable"]
     assert speaker.said == ["Yes?"]
-
-
-def test_wake_word_is_deaf_while_the_robot_says_its_own_name(config: Config, store: Store) -> None:
-    orchestrator, speaker, _, _ = build(config, store, [], [])
-    wake = FakeWake()
-    orchestrator.wake = wake  # type: ignore[assignment]
-    orchestrator.speak(["Hi, I'm Freyja.", "How are you?"])
-    assert speaker.said == ["Hi, I'm Freyja.", "How are you?"]
-    assert wake.calls == ["disable", "enable", "disable"]
 
 
 def test_reply_latency_is_logged_once(
@@ -432,6 +435,94 @@ def test_tap_while_speaking_cuts_the_robot_off(config: Config, store: Store) -> 
     assert "Let me tell you a long story. [cut off by the user]" in str(
         client.requests[-1]["messages"]
     )
+
+
+class TalkedOverSpeaker(FakeSpeaker):
+    """Someone says `words` over the sentence `cut_at`."""
+
+    def __init__(self, listener: FakeListener, cut_at: str, words: str) -> None:
+        super().__init__()
+        self.listener = listener
+        self.cut_at = cut_at
+        self.words = words
+        self.stopped = False
+
+    def say(self, text: str, on_level: Callable[[float], None] = lambda _: None) -> bool:
+        self.stopped = False
+        super().say(text, on_level)
+        if text == self.cut_at:
+            self.listener.heard(self.words)
+        return not self.stopped
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+def talked_over(config: Config, store: Store, words: str) -> tuple[TalkedOverSpeaker, FakeClient]:
+    client = FakeClient(
+        [
+            response(text("Let me tell you a long story. It starts long ago, far away.")),
+            response(text("Sure, what is it?")),
+        ]
+    )
+    orchestrator, _, listener, _ = build(config, store, [], ["tell me a story", "wait a second"])
+    orchestrator.brain = Brain(config.brain, None, client)
+    speaker = TalkedOverSpeaker(listener, "Let me tell you a long story.", words)
+    orchestrator.speaker = speaker
+    orchestrator.handle(TalkRequest())
+    assert not listener.open
+    return speaker, client
+
+
+def test_talking_over_her_cuts_her_off_and_becomes_the_next_turn(
+    config: Config, store: Store
+) -> None:
+    speaker, client = talked_over(config, store, "wait")
+    assert speaker.said == ["Let me tell you a long story.", "Sure, what is it?"]
+    assert speaker.chimes == 1, "only the one that answered the tap"
+    messages = client.requests[-1]["messages"]
+    assert "Let me tell you a long story. [cut off by the user]" in str(messages)
+    assert "wait a second" in str(messages)
+
+
+def test_humming_along_does_not_cut_her_off(config: Config, store: Store) -> None:
+    speaker, _ = talked_over(config, store, "Mm-hmm.")
+    assert speaker.said[1] == "It starts long ago, far away."
+
+
+def test_interrupting_by_voice_can_be_turned_off(config: Config, store: Store) -> None:
+    quiet = config.audio_in.model_copy(update={"interrupt_by_voice": False})
+    config = config.model_copy(update={"audio_in": quiet})
+    orchestrator, _, listener, _ = build(config, store, [], [])
+    orchestrator.speak(["Hello."])
+    assert listener.keyterms == []
+
+
+def test_speaking_up_while_she_thinks_drops_the_unsaid_answer(config: Config, store: Store) -> None:
+    client = FakeClient([response(text("Blue.")), response(text("Seven."))])
+    orchestrator, speaker, listener, _ = build(config, store, [], ["pick a color", "no, a number"])
+    orchestrator.brain = Brain(config.brain, None, client)
+    stream, spoke_up = client.messages.stream, False
+
+    def thinking(**request: object) -> object:
+        nonlocal spoke_up
+        if not spoke_up:
+            spoke_up = True
+            listener.heard("no")
+        return stream(**request)
+
+    client.messages.stream = thinking  # type: ignore[method-assign]
+    orchestrator.handle(TalkRequest())
+    assert speaker.said == ["Seven."]
+    assert "Blue" not in str(client.requests[-1]["messages"])
+
+
+@pytest.mark.parametrize(
+    ("heard", "hum"),
+    [("Mm-hmm.", True), ("Uh huh", True), ("Oh.", True), ("Stop.", False), ("Um, wait", False)],
+)
+def test_hum_check(heard: str, hum: bool) -> None:
+    assert bool(HUM.fullmatch(heard)) is hum
 
 
 def test_tap_while_listening_does_not_queue_another_chat(config: Config, store: Store) -> None:

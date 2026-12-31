@@ -13,9 +13,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from pi_face_greeter.audio_in import (
+    Heard,
     Microphone,
     MoonshineRecognizer,
-    Recognizer,
     Samples,
     Utterance,
 )
@@ -57,13 +57,14 @@ logger = logging.getLogger(__name__)
 
 MAX_SILENCES = 2
 HAPPY_SECONDS = 3.0
-ECHO_TAIL_SECONDS = 0.25
 TRANSCRIPT_LINES = 6
 GOODBYE = "Bye for now!"
 GOODNIGHT = "Goodnight!"
 WAKE_PHRASE = re.compile(r"\b(he\w*|hay|hi|pay)\b|\bf\w", re.IGNORECASE)
 """How speech recognition writes "Hey Freyja": "Hey, friends", "Pay for it", "Hefera"..."""
 SLEEP_REQUEST = re.compile(r"\bgo(ing)? (back )?to sleep\b", re.IGNORECASE)
+HUM = re.compile(r"(\b(m+|m*h+m+|u+h+|u+m+|hu+h|a+h|o+h)\b\W*)+", re.IGNORECASE)
+"""Sounds people make while they follow along ("mm-hmm"), which shouldn't cut the robot off."""
 SHUTDOWN_SECONDS = 3.0
 STARTUP_WAIT_SECONDS = 60.0
 STARTUP_POLL_SECONDS = 0.5
@@ -103,8 +104,14 @@ class Speaker(Protocol):
     def stop(self) -> None: ...
 
 
+class Hearing(Protocol):
+    def wait(self) -> Utterance | None: ...
+
+    def close(self) -> None: ...
+
+
 class Listener(Protocol):
-    def listen(self, keyterms: Sequence[str]) -> Utterance | None: ...
+    def listen(self, keyterms: Sequence[str], heard: Heard) -> Hearing: ...
 
 
 @dataclass(frozen=True)
@@ -132,7 +139,6 @@ class Orchestrator:
         brain: Brain,
         speaker: Speaker,
         listener: Listener,
-        microphone: Microphone | None = None,
         busy: Callable[[], bool] = lambda: False,
         weather: Weather | None = None,
         calendar: Calendar | None = None,
@@ -148,7 +154,6 @@ class Orchestrator:
         self.brain = brain
         self.speaker = speaker
         self.listener = listener
-        self.microphone = microphone
         self.busy = busy
         self.weather = weather
         self.calendar = calendar
@@ -170,6 +175,8 @@ class Orchestrator:
         self._conversing = threading.Event()
         self._speaking = threading.Event()
         self._interrupted = threading.Event()
+        self._talked_over = threading.Event()
+        self._hearing: Hearing | None = None
         self._told_to_sleep = threading.Event()
         self._stopping = threading.Event()
         self._update_asked = threading.Event()
@@ -215,7 +222,7 @@ class Orchestrator:
                 self.events.put(event)
 
     def request_talk(self) -> None:
-        """A tap or the wake word: start talking when idle, cut the robot off mid-sentence."""
+        """A tap or the wake word: start talking when idle. A tap also cuts the robot off."""
         if self._speaking.is_set():
             self.interrupt()
         elif not self._conversing.is_set():
@@ -230,8 +237,33 @@ class Orchestrator:
         self.events.put(Stop())
         self.speaker.stop()
 
-    def _names_self(self, sentence: str) -> bool:
-        return self.config.brain.assistant_name.casefold() in sentence.casefold()
+    def _heard(self, text: str) -> bool:
+        """Words from the listener; over the robot's own talking, they cut it off."""
+        if self._speaking.is_set():
+            if HUM.fullmatch(text):
+                return False
+            if not self._interrupted.is_set():
+                self._talked_over.set()
+                self.interrupt()
+        return True
+
+    def _start_hearing(self) -> Hearing:
+        if self._hearing is None:
+            keyterms = [self.config.brain.assistant_name, *self._names.values()]
+            self._hearing = self.listener.listen(keyterms, self._heard)
+        return self._hearing
+
+    def _stop_hearing(self) -> None:
+        if self._hearing is not None:
+            self._hearing.close()
+            self._hearing = None
+
+    def _hear(self) -> Utterance | None:
+        """The next thing said, including anything already said over the robot."""
+        try:
+            return self._start_hearing().wait()
+        finally:
+            self._stop_hearing()
 
     def someone_present(self) -> bool:
         grace = self.config.greeter.presence_grace_seconds
@@ -359,6 +391,7 @@ class Orchestrator:
         try:
             self._converse(person, stranger, greeting, called)
         finally:
+            self._stop_hearing()
             self._conversing.clear()
             self.rest()
 
@@ -370,14 +403,13 @@ class Orchestrator:
         learn = (lambda name: self.save_stranger(stranger, name)) if stranger else None
         toolbox = conversation_tools(self.store, person, learn, public_tools(self.weather))
         conversation = self.brain.converse(context, toolbox)
-        keyterms = [self.config.brain.assistant_name, *self._names.values()]
         if greeting:
             self.speak([greeting])
         silences = 0
         spoke = False
         while not conversation.ended and (called or self.someone_present()):
             self.set_state("listening")
-            utterance = self.listener.listen(keyterms)
+            utterance = self._hear()
             if utterance is None:
                 silences += 1
                 if silences >= MAX_SILENCES:
@@ -394,7 +426,9 @@ class Orchestrator:
             self.set_state("thinking")
             in_view = self._in_view()
             self._unlock_for_owner(toolbox, in_view)
-            reply = conversation.reply(utterance.text, self._newcomers(toolbox, in_view))
+            reply = conversation.reply(
+                utterance.text, self._newcomers(toolbox, in_view), self._interrupted.is_set
+            )
             try:
                 self.speak(reply, heard_at=self.monotonic())
             finally:
@@ -488,17 +522,17 @@ class Orchestrator:
     def speak(
         self, sentences: Iterable[str], interruptible: bool = True, heard_at: float | None = None
     ) -> None:
-        """Says each sentence in turn; a tap or the wake word cuts it off with a chime.
+        """Says each sentence in turn until a tap or someone talking over it cuts it off.
 
-        The wake word is deaf while the robot says its own name, so it can't interrupt itself.
+        What they said is kept for `_hear()`. A chime answers a tap.
         """
         self._interrupted.clear()
-        listening = interruptible and self.wake is not None and self.config.wake.while_speaking
+        self._talked_over.clear()
         if interruptible:
             self._speaking.set()
-        if self.microphone:
-            self.microphone.mute()
         try:
+            if interruptible and self.config.audio_in.interrupt_by_voice:
+                self._start_hearing()
             for sentence in sentences:
                 if self._interrupted.is_set():
                     break
@@ -510,23 +544,15 @@ class Orchestrator:
                     heard_at = None
                 self.set_state("speaking")
                 self.add_line("bot", sentence)
-                if self.wake and listening:
-                    if self._names_self(sentence):
-                        self.wake.disable()
-                    else:
-                        self.wake.enable()
                 if not self.speaker.say(sentence, lambda v: self.bus.publish("mouth", level=v)):
                     break
         finally:
             self._speaking.clear()
-            if self.wake:
-                self.wake.disable()
             self.bus.publish("mouth", level=0.0)
-            if self.microphone:
-                time.sleep(ECHO_TAIL_SECONDS)
-                self.microphone.unmute()
-        if self._interrupted.is_set():
-            logger.info("Cut off by the listener")
+        if self._talked_over.is_set():
+            logger.info("Cut off by someone talking")
+        elif self._interrupted.is_set():
+            logger.info("Cut off by a tap")
             self.speaker.chime()
 
 
@@ -580,21 +606,31 @@ class MicListener:
     """Adapts the recognizer to the orchestrator and streams partial text to the face page."""
 
     def __init__(
-        self, recognizer: Recognizer, microphone: Microphone, config: AudioInConfig, bus: EventBus
+        self,
+        recognizer: MoonshineRecognizer,
+        microphone: Microphone,
+        config: AudioInConfig,
+        bus: EventBus,
     ) -> None:
         self.recognizer = recognizer
         self.microphone = microphone
         self.config = config
         self.bus = bus
 
-    def listen(self, keyterms: Sequence[str]) -> Utterance | None:
-        return self.recognizer.listen(self.microphone, self.config, self, keyterms)
+    def listen(self, keyterms: Sequence[str], heard: Heard) -> Hearing:
+        first = True
 
-    def on_speech_start(self) -> None:
-        self.bus.publish("state", state="listening", detail="Hearing you")
+        def show(text: str) -> bool:
+            nonlocal first
+            if not heard(text):
+                return False
+            if first:
+                first = False
+                self.bus.publish("state", state="listening", detail="Hearing you")
+            self.bus.publish("partial", text=text)
+            return True
 
-    def on_partial(self, text: str) -> None:
-        self.bus.publish("partial", text=text)
+        return self.recognizer.listen(self.microphone, self.config, show, keyterms)
 
 
 async def run_robot(config: Config) -> None:
@@ -615,7 +651,6 @@ async def run_robot(config: Config) -> None:
             brain=build_brain(config),
             speaker=build_speaker(config.audio_out, models),
             listener=MicListener(recognizer, microphone, config.audio_in, bus),
-            microphone=microphone,
             busy=lambda: bool(enroller.status and enroller.status.running),
             weather=build_weather(config),
             calendar=build_calendar(config),
@@ -643,7 +678,7 @@ async def run_robot(config: Config) -> None:
             else:
                 confirm = heard_wake_phrase if config.wake.confirm else None
                 orchestrator.wake = WakeWord(model, config.wake, woke, confirm=confirm)
-                microphone.subscribe(orchestrator.wake.feed, while_muted=True)
+                microphone.subscribe(orchestrator.wake.feed)
         vision = VisionLoop(
             camera,
             VisionPipeline(

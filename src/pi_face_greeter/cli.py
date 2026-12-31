@@ -4,7 +4,6 @@ import getpass
 import logging
 import os
 import sys
-import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -17,7 +16,6 @@ from pi_face_greeter.audio_in import (
     AudioInError,
     Microphone,
     MoonshineRecognizer,
-    NoHooks,
     download_stt_model,
 )
 from pi_face_greeter.audio_out import AudioOutError, build_speaker
@@ -265,7 +263,7 @@ def _listen(args: argparse.Namespace, config: Config) -> int:
             speaker.chime()
             print("Listening...")
             started = time.monotonic()
-            utterance = recognizer.listen(microphone, config.audio_in, NoHooks(), args.keyterm)
+            utterance = recognizer.listen(microphone, config.audio_in, keyterms=args.keyterm).wait()
     except (AudioInError, AudioOutError, ModelError) as exc:
         print(f"Listen failed: {exc}", file=sys.stderr)
         return 1
@@ -277,32 +275,34 @@ def _listen(args: argparse.Namespace, config: Config) -> int:
 
 
 def _test_audio(args: argparse.Namespace, config: Config) -> int:
-    """Speak a phrase and transcribe it through the mic: checks speaker, mic, and STT together."""
+    """Speak while listening: the mic must be live but not hear the robot's own voice."""
+    heard: list[str] = []
+
+    def note(text: str) -> bool:
+        heard.append(text)
+        return True
+
     try:
         recognizer = MoonshineRecognizer(config.audio_in, models_dir(config.data_path))
         speaker = build_speaker(config.audio_out, models_dir(config.data_path))
         with Microphone(config.audio_in.device) as microphone:
-            result: list[object] = []
-            listener = threading.Thread(
-                target=lambda: result.append(
-                    recognizer.listen(microphone, config.audio_in, NoHooks(), ())
-                )
-            )
-            listener.start()
-            time.sleep(0.3)
+            hearing = recognizer.listen(microphone, config.audio_in, note)
             speaker.say(args.phrase)
-            listener.join(config.audio_in.max_utterance_seconds + 2)
-            peak_age = time.monotonic() - microphone.last_chunk_at
+            time.sleep(1)
+            hearing.close()
+            silent_for = time.monotonic() - microphone.last_chunk_at
     except (AudioInError, AudioOutError, ModelError) as exc:
         print(f"Audio test failed: {exc}", file=sys.stderr)
         return 1
-    if peak_age > 1:
+    if silent_for > 1:
         print("Audio test failed: no audio arrived from the microphone", file=sys.stderr)
         return 1
-    heard = result[0] if result else None
-    print(f"Said:  {args.phrase}")
-    print(f"Heard: {heard.text if heard else '(nothing)'}")  # type: ignore[attr-defined]
-    return 0 if heard else 1
+    if heard:
+        print(f"The mic heard {heard[-1]!r} while she spoke. Try again in a quiet room.")
+        print("If it's her own words, the speakerphone isn't cancelling its echo.")
+        return 1
+    print("Good: the mic is live and didn't hear her own voice. Check it hears you: pgf listen")
+    return 0
 
 
 def _chat(args: argparse.Namespace, config: Config) -> int:
@@ -484,7 +484,7 @@ def build_parser() -> argparse.ArgumentParser:
     listen.add_argument("--keyterm", action="append", default=[], help="word to favor")
     listen.set_defaults(handler=_listen)
 
-    audio = commands.add_parser("test-audio", help="speak a phrase and transcribe it via the mic")
+    audio = commands.add_parser("test-audio", help="check the mic doesn't hear her voice")
     audio.add_argument("--phrase", default="The quick brown fox jumps over the lazy dog.")
     audio.set_defaults(handler=_test_audio)
 

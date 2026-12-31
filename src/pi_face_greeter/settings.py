@@ -108,10 +108,10 @@ SETTINGS = (
         "toggle",
     ),
     Setting(
-        "wake.while_speaking",
-        "Wake word",
-        "Interrupt while she talks",
-        "Saying the wake word while she's speaking cuts her off.",
+        "audio_in.interrupt_by_voice",
+        "Listening",
+        "Interrupt by talking",
+        "Talk over her and she stops to listen. Off, only a tap on her face stops her.",
         "toggle",
     ),
     Setting(

@@ -2,7 +2,7 @@
 
 import logging
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
@@ -218,11 +218,16 @@ class Conversation:
             "cache_control": {"type": "ephemeral"},
         }
 
-    def reply(self, user_text: str, notes: Sequence[str] = ()) -> Iterator[str]:
+    def reply(
+        self,
+        user_text: str,
+        notes: Sequence[str] = (),
+        cut_off: Callable[[], bool] = lambda: False,
+    ) -> Iterator[str]:
         """Speakable sentences answering `user_text`; tools run in between.
 
-        `notes` from the camera go in front of what was heard. Closing it early (the user cut
-        the robot off) keeps only what was actually said.
+        `notes` from the camera go in front of what was heard. Closing it early, or `cut_off`
+        turning true (the user spoke up first), keeps only what was actually said.
         """
         user_text = "".join(f"[{note}]\n" for note in notes) + user_text
         start = len(self.messages)
@@ -230,19 +235,24 @@ class Conversation:
         answer = self._answer(user_text)
         try:
             for sentence in answer:
+                if cut_off():
+                    self._keep_said(start, user_text, said)
+                    return
                 said.append(sentence)
                 yield sentence
         except GeneratorExit:
-            if len(self.messages) > start:
-                del self.messages[start:]
-                spoken = " ".join(said)
-                self.messages += [
-                    {"role": "user", "content": user_text},
-                    {"role": "assistant", "content": f"{spoken} [cut off by the user]".strip()},
-                ]
+            self._keep_said(start, user_text, said)
             raise
         finally:
             answer.close()
+
+    def _keep_said(self, start: int, user_text: str, said: list[str]) -> None:
+        if len(self.messages) > start:
+            del self.messages[start:]
+            self.messages += [
+                {"role": "user", "content": user_text},
+                {"role": "assistant", "content": " ".join([*said, "[cut off by the user]"])},
+            ]
 
     def _answer(self, user_text: str) -> Iterator[str]:
         if self.ended:

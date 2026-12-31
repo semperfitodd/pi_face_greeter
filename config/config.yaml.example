@@ -33,13 +33,13 @@ audio_in:
   vad_threshold: null      # null = Moonshine default; lower hears quieter speech
   start_timeout_seconds: 6.0
   max_utterance_seconds: 15.0
+  interrupt_by_voice: true # talking over it cuts it off; needs an echo-cancelling speakerphone
 
 wake:
   model: hey_jarvis        # stock model, or a trained file in data/models such as hey_freyja.onnx; null = off
   threshold: 0.7           # higher = fewer false triggers, but needs clearer speech
   patience: 3              # scores in a row (80 ms each) at the threshold; filters out short noises
   cooldown_seconds: 2.0
-  while_speaking: true     # saying the wake word while it talks cuts it off (tapping the face does too)
 
 brain:
   assistant_name: Freyja

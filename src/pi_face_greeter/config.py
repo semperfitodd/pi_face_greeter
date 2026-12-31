@@ -71,6 +71,8 @@ class AudioInConfig(Section):
     vad_threshold: float | None = Field(None, gt=0, lt=1)
     start_timeout_seconds: float = Field(6.0, gt=0)
     max_utterance_seconds: float = Field(15.0, gt=0)
+    interrupt_by_voice: bool = True
+    """Talking over the robot cuts it off; needs a speakerphone that cancels its own echo."""
 
 
 class WakeConfig(Section):
@@ -82,8 +84,6 @@ class WakeConfig(Section):
     cooldown_seconds: float = Field(2.0, ge=0)
     confirm: bool = True
     """Double-check each hit with speech recognition, so room noise can't wake the robot."""
-    while_speaking: bool = True
-    """Also listen for the wake word while the robot talks, so it can be interrupted."""
 
 
 class BrainConfig(Section):
