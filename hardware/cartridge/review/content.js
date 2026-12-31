@@ -32,20 +32,18 @@ const IDEAS = [
 ];
 
 const PARTS = [
-  ['Fit test plate, print this first', 'Gray PLA', '2 h 45 min', '79 g', 'Nine small pieces that try every new sliding and locking joint'],
-  ['Head shell and screen surround', 'White + black PETG', '5 h 17 min', '166 g', 'Face down, black for the first 0.8 mm'],
-  ['Body with FREYJA lettering', 'White + black PETG', '5 h 5 min', '174 g', 'Chest down'],
-  ['Legs', 'Black PETG', '3 h 43 min', '143 g', 'Standing up'],
-  ['Head back', 'Black PETG', '2 h 51 min', '83 g', 'Vents down'],
-  ['Body door', 'Black + white PETG', '2 h 23 min', '68 g', 'Outside down'],
-  ['Neck', 'Black PETG', '1 h', '22 g', 'Front down'],
-  ['Screen and Pi cartridges', 'Black PETG', '1 h 48 min', '32 g', 'Flat'],
-  ['Hands, antenna, camera and Pi keepers', 'Black PETG', '1 h 15 min', '22 g', 'Flat'],
-  ['Arms, ears and door sliders', 'Gray PLA', '1 h 43 min', '46 g', 'Flat'],
+  ['Fit test plate (done, every joint worked)', 'Gray PLA', '2 h 45 min', '79 g', 'Nine small pieces that try every new sliding and locking joint'],
+  ['1. Small black parts', 'Black PETG', '2 h 52 min', '77 g', 'Neck, hands, antenna, both cartridges and both keepers'],
+  ['2. Head shell and screen surround', 'White + black PETG', '5 h 37 min', '171 g', 'Face down, black for the first 0.8 mm'],
+  ['3. Head back', 'Black PETG', '2 h 52 min', '84 g', 'Vents down'],
+  ['4. Body with FREYJA lettering', 'White + black PETG', '5 h 23 min', '176 g', 'Chest down'],
+  ['5. Body door', 'Black + white PETG', '2 h 53 min', '71 g', 'Outside down'],
+  ['6. Legs', 'Black PETG', '3 h 43 min', '143 g', 'Standing up'],
+  ['7. Arms, ears and door sliders', 'Gray PLA', '1 h 30 min', '46 g', 'Flat'],
 ];
 
 const OPEN = [
-  ['The real fit', 'The computer checks say every part fits, slides in and locks. Only plastic can prove how tight the joints are, so the fit test comes before the long prints.'],
+  ['The fit in PETG', 'Every joint worked in the gray PLA test. PETG can feel a little different, so the small black parts print first.'],
   ['Which side the ribbon contacts face', 'I read the screen socket position from your photo, to within about 3 mm. If a ribbon arrives with its contacts facing the wrong way, it needs one extra fold. Both have over 60 mm to spare.'],
   ['Heat', 'The Pi reached 85 °C in an earlier stress test, and now it sits in a closed head with vents. Run a stress test with the back on before leaving her on all day.'],
   ['The power plug', 'I allowed 22 mm for the stiff part of the plug, plus a 16 mm bend. Check yours against that.'],

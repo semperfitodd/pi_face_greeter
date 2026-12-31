@@ -14,8 +14,7 @@ import trimesh
 PRINTS = Path(__file__).parent / "prints"
 # Second-color inlays keep their host's position, so the slicer can load the pair as one object.
 INLAYS = {"torso": "torso_letters", "body_door": "door_letters", "head_shell": "visor"}
-EXTRAS = {"camera_keeper": -90, "pi_keeper": 90}
-# Part: turn, which side to keep (0 = all), and its corner on the fit test plate.
+# Part: turn (None = as it prints for real), side to keep (0 = all), corner on the fit test plate.
 FIT_PLATE = {
     "fit_body": (90, 0, (0, 0)),
     "fit_door": (-90, 0, (75, 0)),
@@ -23,7 +22,7 @@ FIT_PLATE = {
     "fit_back": (-90, 0, (75, 105)),
     "fit_neck": (90, 0, (75, 158)),
     "arms": (90, -1, (150, 0)),
-    "hands": (90, -1, (150, 75)),
+    "hands": (None, -1, (150, 75)),
     "slide_bolts": (90, -1, (150, 110)),
     "fit_pin": (90, 0, (150, 132)),
 }
@@ -31,15 +30,14 @@ FIT_PLATE = {
 
 def main():
     PRINTS.mkdir(exist_ok=True)
-    for name, degrees in {**design.SPIN, **EXTRAS}.items():
-        host = design.export(name, PRINTS)
-        turn = trimesh.transformations.rotation_matrix(math.radians(degrees), [1, 0, 0])
-        host.apply_transform(turn)
+    for name in (*design.SPIN, "hands"):
+        host = design.turned(name, design.export(name, PRINTS))
         to_bed = -host.bounds[0]
         parts = {name: host}
         if name in INLAYS:
             inlay = design.export(INLAYS[name], PRINTS)
-            inlay.apply_transform(turn)
+            turn = math.radians(design.SPIN[name])
+            inlay.apply_transform(trimesh.transformations.rotation_matrix(turn, [1, 0, 0]))
             to_bed[2] = -min(host.bounds[0][2], inlay.bounds[0][2])
             parts[INLAYS[name]] = inlay
         for part, mesh in parts.items():
@@ -56,9 +54,11 @@ def export_fit_plate():
         mesh = design.export(name, PRINTS)
         (PRINTS / f"{name}-10.stl").unlink()
         mesh = design.half(mesh, side) if side else mesh
-        mesh.apply_transform(
-            trimesh.transformations.rotation_matrix(math.radians(degrees), [1, 0, 0])
-        )
+        if degrees is None:
+            mesh = design.turned(name, mesh)
+        else:
+            turn = trimesh.transformations.rotation_matrix(math.radians(degrees), [1, 0, 0])
+            mesh.apply_transform(turn)
         mesh.apply_translation([*corner, 0] - mesh.bounds[0])
         if mesh.body_count != 1 or not mesh.is_watertight:
             raise SystemExit(f"{name} is not one solid piece")

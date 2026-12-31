@@ -24,7 +24,10 @@ module torso() {
                     box([neck_x-12,3,body_h-8.6],[neck_x+12,shell_d,body_h]);
                     box([body_w/2-8.6,3,arm_z-12],[body_w/2,shell_d,arm_z+12]);
                     box([puck.x/2+0.6,3,9],[puck.x/2+5,46,34]);
-                    box([64,shell_d-18,bolt_z-10],[body_w/2,shell_d,bolt_z+10]);
+                    hull() { // sloped underneath, so it does not start in midair
+                        box([64,shell_d-13,bolt_z-10],[body_w/2,shell_d,bolt_z+10]);
+                        box([body_w/2-1,shell_d-24,bolt_z-10],[body_w/2,shell_d,bolt_z+10]);
+                    }
                 }
             }
         }
@@ -32,7 +35,7 @@ module torso() {
         // Open to the back, so the speaker's cable drops in instead of threading through.
         box([-25,14,body_h-wall-1],[25,shell_d+e,body_h+e]);
         on_body_rails() slot(rail_start[search([$rail],rail_start)[0]][1],shell_d+e,$side<0||$rail=="arm"?slip:loose);
-        mirrored() box([63,shell_d-10.2,bolt_z-6.3],[body_w/2-2,shell_d-4,bolt_z+6.3]);
+        mirrored() bolt_bar(63,body_w/2-2,shell_d-10.2,shell_d-4,6.3);
         box([-3.2,shell_d-8,-e],[3.2,shell_d+e,10+e]);
         torso_letters();
     }
@@ -78,8 +81,13 @@ module cable_posts() { // weave the power lead between these so a tug never reac
     for(p=[[-6,16],[0.5,30],[-6,44]]) box([p.x,shell_d-9,p.y-2.5],[p.x+5.5,shell_d+e,p.y+2.5]);
 }
 
+// Its rear edges slope, so the pocket it locks into has only a narrow ceiling to print over air.
+module bolt_bar(x1,x2,y1,y2,half) {
+    translate([x1,0,bolt_z]) rotate([90,0,90]) linear_extrude(x2-x1)
+        polygon([[y1,-half],[y2-3,-half],[y2,3-half],[y2,half-3],[y2-3,half],[y1,half]]);
+}
 module slide_bolt() { // robot's left; mirror for the other. Shown locked.
-    box([46.6,shell_d-9.8,bolt_z-6],[72.4,shell_d-4.2,bolt_z+6]);
+    bolt_bar(46.6,72.4,shell_d-9.8,shell_d-4.2,6);
     difference() {
         box([53.9,shell_d-4.3,bolt_z-5.7],[61.9,body_d+4,bolt_z+5.7]);
         for(i=[0:2]) box([55+i*2.3,body_d+3,bolt_z-7],[56.2+i*2.3,body_d+5,bolt_z+7]);

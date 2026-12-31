@@ -29,7 +29,7 @@ Then open `http://<pi-address>:8000/admin`, log in, and follow **Finish setting 
 - Check the speakerphone: `.venv/bin/pgf test-audio` (the mic doesn't hear her voice), then `.venv/bin/pgf listen` (it hears yours). Volume and "Interrupt by talking" are on the admin page.
 - Forgot the PIN, or want to redo the questions: `.venv/bin/pgf setup` on the Pi.
 
-## Body (fit test first)
+## Body
 
 | Path | What |
 |------|------|
@@ -39,6 +39,7 @@ Then open `http://<pi-address>:8000/admin`, log in, and follow **Finish setting 
 | `hardware/cartridge/fit_test.scad` | Small corners of the real parts that try every joint first |
 | `hardware/cartridge/check_design.py` | Clash, slide-in, locking, cable length, tipping and overhang checks |
 | `hardware/cartridge/export_prints.py` | Writes every part and the fit test plate as STLs, turned the way they print |
+| `hardware/cartridge/slice_prints.py` | Slices the seven real prints for the K2 (bays: black PETG, brown PETG, gray PLA, white PETG) |
 | `hardware/cartridge/review/` | 3D review page and the scripts that export its models |
 
 The command for each script is at the top of its file. Run them from `hardware/cartridge`.

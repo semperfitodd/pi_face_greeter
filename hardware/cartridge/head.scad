@@ -120,7 +120,7 @@ module ear() { // robot's left
     head_frame() {
         translate([head_w/2,0,ear_z]) rotate([0,-90,0]) rail(ear_y,tube-7.5);
         box([head_w/2+0.3,ear_y,ear_z-3*px],[head_w/2+px,ear_y+6*px,ear_z+3*px]);
-        box([head_w/2+px-e,ear_y+px,ear_z-2*px],[head_w/2+1.5*px,ear_y+5*px,ear_z+2*px]);
+        box([head_w/2+px-e,ear_y,ear_z-2*px],[head_w/2+1.5*px,ear_y+5*px,ear_z+2*px]);
     }
 }
 

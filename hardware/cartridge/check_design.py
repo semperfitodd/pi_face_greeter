@@ -49,10 +49,11 @@ SNUG = {frozenset(("head_shell", "camera")): 6.0, frozenset(("head_shell", "came
 SNUG[frozenset(("pi_cartridge", "pi_board"))] = 1.0
 SNUG[frozenset(("pi_cartridge", "pi_keeper"))] = 1.0
 SPIN = {  # degrees about X that put the printing side on the bed
-    **{"torso": 90, "head_shell": 90, "arms": 90, "hands": 90, "ears": 90, "neck": 90},
+    **{"torso": 90, "head_shell": 90, "arms": 90, "ears": 90, "neck": 90},
     **{"body_door": -90, "head_back": -90, "legs": 0, "antenna": 90, "screen_cartridge": -90},
-    **{"pi_cartridge": 90, "slide_bolts": 90},
+    **{"pi_cartridge": 90, "slide_bolts": 90, "camera_keeper": -90, "pi_keeper": -90},
 }
+PAIRS = ("arms", "hands", "ears", "slide_bolts")
 
 transforms = trimesh.transformations
 
@@ -205,13 +206,23 @@ def tipping(placed, ballast):
     return total, weight * (HEEL - center[1]) / push, weight * HALF_STANCE / push
 
 
+def turned(name, mesh):
+    """The part the way it prints; each hand lies on its inner face, so both must be apart."""
+    if name != "hands":
+        mesh = mesh.copy()
+        return mesh.apply_transform(transforms.rotation_matrix(math.radians(SPIN[name]), [1, 0, 0]))
+    sides = [half(mesh, side) for side in (-1, 1) if (mesh.vertices[:, 0] * side > 0).any()]
+    for hand in sides:
+        side = np.sign(hand.centroid[0])
+        hand.apply_transform(transforms.rotation_matrix(-side * math.pi / 2, [0, 1, 0]))
+        hand.apply_translation(-hand.bounds[0])
+    sides[-1].apply_translation([(len(sides) - 1) * 40, 0, 0])
+    return trimesh.util.concatenate(sides)
+
+
 def printability(report, parts):
-    for name, degrees in SPIN.items():
-        mesh = parts[name].copy()
-        if name in ("arms", "hands", "ears", "slide_bolts"):
-            mesh = half(mesh, 1)
-        spin = transforms.rotation_matrix(math.radians(degrees), [1, 0, 0])
-        mesh.apply_transform(spin)
+    for name in (*SPIN, "hands"):
+        mesh = turned(name, half(parts[name], 1) if name in PAIRS else parts[name])
         height = mesh.triangles_center[:, 2] - mesh.bounds[0][2]
         down = mesh.face_normals[:, 2]
         bed = mesh.area_faces[(down < -0.99) & (height < 0.05)].sum() / 100
