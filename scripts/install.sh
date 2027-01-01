@@ -41,6 +41,12 @@ fi
 uv sync --locked
 
 echo "==> Speakerphone"
+audio_conf="$HOME/.config/wireplumber/wireplumber.conf.d/50-pi-face-greeter.conf"
+if ! cmp -s deploy/wireplumber-emeet.conf "$audio_conf"; then
+  install -D -m 644 deploy/wireplumber-emeet.conf "$audio_conf"
+  systemctl --user restart wireplumber
+  sleep 3
+fi
 for default in SINK SOURCE; do
   if wpctl inspect "@DEFAULT_AUDIO_$default@" 2>/dev/null | grep -q 'node.name = "alsa_.*\.usb-'; then
     echo "    ${default,,}: USB"
