@@ -714,6 +714,7 @@ async def run_robot(config: Config) -> None:
             store=store,
             bus=bus,
             camera=camera,
+            microphone=microphone,
             enroller=enroller,
             on_talk=orchestrator.request_talk,
             on_people_changed=people_changed,

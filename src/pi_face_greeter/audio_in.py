@@ -1,6 +1,7 @@
 """Microphone capture through PipeWire and streaming speech-to-text with Moonshine."""
 
 import logging
+import re
 import shutil
 import subprocess
 import threading
@@ -21,6 +22,9 @@ SAMPLE_RATE = 16_000
 CHUNK_SAMPLES = 1_600
 STT_UPDATE_INTERVAL = 0.2
 MOONSHINE_DIR = "moonshine"
+RECONNECT_SECONDS = 2.0
+LIVE_SECONDS = 1.5
+DEFAULT_SOURCE = "@DEFAULT_AUDIO_SOURCE@"
 
 Samples = npt.NDArray[np.float32]
 ChunkCallback = Callable[[Samples], None]
@@ -34,10 +38,29 @@ def to_float(raw: bytes) -> Samples:
     return np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
 
 
+def default_microphone() -> str | None:
+    """The default input's node name, or None without a real microphone.
+
+    With none plugged in, PipeWire offers the speaker's own output as the default input.
+    """
+    try:
+        node = subprocess.run(
+            ["wpctl", "inspect", DEFAULT_SOURCE], capture_output=True, text=True, timeout=5
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    properties = dict(re.findall(r'([\w.]+) = "([^"]*)"', node))
+    if not properties.get("media.class", "").startswith("Audio/Source"):
+        return None
+    return properties.get("node.name")
+
+
 class Microphone:
     """Reads 100 ms chunks from `pw-cat --record` and hands them to subscribers.
 
     It stays open while the robot talks, so it needs a speakerphone that cancels its own echo.
+    It only ever records a real microphone, never the robot's own output, and reconnects when
+    an unplugged one comes back.
     """
 
     def __init__(self, target: str | None) -> None:
@@ -47,20 +70,20 @@ class Microphone:
         self._subscribers: list[ChunkCallback] = []
         self._lock = threading.Lock()
         self._stopping = threading.Event()
-        self.last_chunk_at = 0.0
+        self.last_chunk_at = float("-inf")
 
-    def command(self) -> list[str]:
-        command = [
+    def command(self, target: str) -> list[str]:
+        return [
             "pw-cat",
             "--record",
             "--raw",
             "--format=s16",
             "--channels=1",
             f"--rate={SAMPLE_RATE}",
+            f"--target={target}",
+            "--properties={ node.dont-fallback=true node.dont-reconnect=true }",
+            "-",
         ]
-        if self._target:
-            command.append(f"--target={self._target}")
-        return [*command, "-"]
 
     def start(self) -> "Microphone":
         if self._thread is not None:
@@ -68,19 +91,15 @@ class Microphone:
         if not shutil.which("pw-cat"):
             raise AudioInError("pw-cat not found; the microphone needs PipeWire")
         self._stopping.clear()
-        self._process = subprocess.Popen(
-            self.command(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
-        )
         self._thread = threading.Thread(target=self._run, name="microphone", daemon=True)
         self._thread.start()
         return self
 
     def stop(self) -> None:
         self._stopping.set()
-        if self._process is not None:
-            self._process.kill()
-            self._process.wait()
-            self._process = None
+        with self._lock:
+            if self._process is not None:
+                self._process.kill()
         if self._thread is not None:
             self._thread.join(timeout=2)
             self._thread = None
@@ -95,6 +114,10 @@ class Microphone:
     def is_running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
+    @property
+    def connected(self) -> bool:
+        return time.monotonic() - self.last_chunk_at < LIVE_SECONDS
+
     def subscribe(self, callback: ChunkCallback) -> Callable[[], None]:
         with self._lock:
             self._subscribers.append(callback)
@@ -107,10 +130,31 @@ class Microphone:
         return unsubscribe
 
     def _run(self) -> None:
-        assert self._process is not None and self._process.stdout is not None
-        stdout = self._process.stdout
+        warned = False
+        while not self._stopping.is_set():
+            target = self._target or default_microphone()
+            if target and self._record(target):
+                warned = False
+            if not (warned or self._stopping.is_set()):
+                logger.warning("No microphone; she can't hear until one is connected")
+                warned = True
+            self._stopping.wait(RECONNECT_SECONDS)
+
+    def _record(self, target: str) -> bool:
+        """Hands out audio until the microphone goes away; False if none ever arrived."""
+        with self._lock:
+            if self._stopping.is_set():
+                return False
+            self._process = process = subprocess.Popen(
+                self.command(target), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+            )
+        assert process.stdout is not None
         size = CHUNK_SAMPLES * 2
-        while raw := stdout.read(size):
+        live = False
+        while len(raw := process.stdout.read(size)) == size:
+            if not live:
+                live = True
+                logger.info("Listening through %s", target)
             self.last_chunk_at = time.monotonic()
             with self._lock:
                 subscribers = list(self._subscribers)
@@ -122,8 +166,9 @@ class Microphone:
                     callback(samples)
                 except Exception:
                     logger.exception("Microphone subscriber failed")
-        if not self._stopping.is_set():
-            logger.warning("Microphone stream ended unexpectedly")
+        process.kill()
+        process.wait()
+        return live
 
 
 @dataclass(frozen=True)

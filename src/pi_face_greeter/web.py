@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
 
+from pi_face_greeter.audio_in import Microphone
 from pi_face_greeter.camera import Camera, CameraError, encode_jpeg
 from pi_face_greeter.config import ENV_FILENAME, Config, StreetAddress, WebConfig
 from pi_face_greeter.enrollment import Enroller, photo_path
@@ -126,6 +127,7 @@ class Services:
     store: Store
     bus: EventBus
     camera: Camera | None = None
+    microphone: Microphone | None = None
     enroller: Enroller | None = None
     on_talk: Callable[[], None] | None = None
     on_people_changed: Callable[[], None] = field(default=lambda: None)
@@ -346,6 +348,7 @@ def create_app(services: Services) -> FastAPI:
             "weather": config.office.located,
             "calendar": google.connected,
             "camera": services.camera is not None,
+            "microphone": services.microphone is not None and services.microphone.connected,
         }
 
     settings_file = SettingsFile(services.config)

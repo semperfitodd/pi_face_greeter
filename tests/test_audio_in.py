@@ -19,6 +19,7 @@ from pi_face_greeter.audio_in import (
     Microphone,
     MoonshineRecognizer,
     Samples,
+    default_microphone,
     to_float,
 )
 from pi_face_greeter.config import AudioInConfig, AudioOutConfig
@@ -66,9 +67,9 @@ def chunk_bytes(value: int, chunks: int = 1) -> bytes:
     return pcm_bytes([value] * CHUNK_SAMPLES * chunks)
 
 
-def run_until_drained(mic: Microphone) -> None:
+def run_until_drained(state: dict[str, Any]) -> None:
     deadline = time.monotonic() + 2
-    while mic.is_running and time.monotonic() < deadline:
+    while not ("process" in state and state["process"].killed) and time.monotonic() < deadline:
         time.sleep(0.01)
 
 
@@ -77,18 +78,54 @@ def test_microphone_command_and_chunks(fake_pwcat: dict[str, Any]) -> None:
     received: list[Samples] = []
     mic = Microphone("usb-mic")
     mic.subscribe(received.append)
+    assert not mic.connected
     with mic:
-        run_until_drained(mic)
+        run_until_drained(fake_pwcat)
     assert fake_pwcat["command"][:2] == ["pw-cat", "--record"]
     assert f"--rate={SAMPLE_RATE}" in fake_pwcat["command"]
     assert "--target=usb-mic" in fake_pwcat["command"]
+    assert any("node.dont-fallback=true" in part for part in fake_pwcat["command"])
     assert [len(c) for c in received] == [CHUNK_SAMPLES] * 3
-    assert mic.last_chunk_at > 0
-    assert fake_pwcat["process"].killed
+    assert mic.connected
 
 
-def test_default_target_omitted(fake_pwcat: dict[str, Any]) -> None:
-    assert not any(a.startswith("--target") for a in Microphone(None).command())
+def inspected(media_class: str, name: str) -> Any:
+    text = f'id 35\n  * media.class = "{media_class}"\n  * node.name = "{name}"\n'
+    return lambda *_, **__: SimpleNamespace(stdout=text)
+
+
+def test_default_microphone(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(audio_in.subprocess, "run", inspected("Audio/Source", "alsa_input.emeet"))
+    assert default_microphone() == "alsa_input.emeet"
+
+
+def test_she_never_records_her_own_output(
+    fake_pwcat: dict[str, Any], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(audio_in.subprocess, "run", inspected("Audio/Sink", "auto_null"))
+    monkeypatch.setattr(audio_in, "RECONNECT_SECONDS", 0.01)
+    with Microphone(None) as mic:
+        time.sleep(0.1)
+        assert mic.is_running and not mic.connected
+    assert "command" not in fake_pwcat
+    assert sum("No microphone" in r.message for r in caplog.records) == 1
+
+
+def test_microphone_reconnects(fake_pwcat: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_pwcat["data"] = chunk_bytes(1000)
+    monkeypatch.setattr(audio_in, "RECONNECT_SECONDS", 0.01)
+    received: list[Samples] = []
+    again = threading.Event()
+
+    def count(chunk: Samples) -> None:
+        received.append(chunk)
+        if len(received) == 2:
+            again.set()
+
+    mic = Microphone("usb-mic")
+    mic.subscribe(count)
+    with mic:
+        assert again.wait(2)
 
 
 def test_unsubscribe_and_failing_subscriber(fake_pwcat: dict[str, Any]) -> None:
@@ -99,14 +136,14 @@ def test_unsubscribe_and_failing_subscriber(fake_pwcat: dict[str, Any]) -> None:
     def broken(_: Samples) -> None:
         raise RuntimeError("boom")
 
-    mic = Microphone(None)
+    mic = Microphone("usb-mic")
     mic.subscribe(broken)
     mic.subscribe(good.append)
     unsubscribe = mic.subscribe(removed.append)
     unsubscribe()
     unsubscribe()
     with mic:
-        run_until_drained(mic)
+        run_until_drained(fake_pwcat)
     assert len(good) == 2
     assert removed == []
 

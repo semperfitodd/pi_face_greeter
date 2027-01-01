@@ -280,6 +280,7 @@ async function loadRobot() {
     ["Brain", r.claude_key ? r.claude_model : "No Claude API key"],
     ["Voice", r.voice],
     ["Wake word", r.wake_word ? r.wake_word.replace(/\.onnx$/, "").replaceAll("_", " ") : "Off"],
+    ["Microphone", r.microphone ? "Connected" : "Not connected"],
     ["Camera", on(r.camera)],
     ["Weather", r.weather ? "On" : "Off (no location set)"],
     ["Calendar", r.calendar ? "Signed in" : "Not signed in"],

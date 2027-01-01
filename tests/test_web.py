@@ -212,6 +212,7 @@ def test_admin_sees_system_health_robot_settings_and_logs(client: TestClient) ->
     assert {"temperature_c", "throttling", "memory", "app"} <= set(stats)
     robot = client.get("/api/robot").json()
     assert robot["assistant"] == "Freyja" and robot["claude_key"] is False
+    assert robot["microphone"] is False
     assert isinstance(client.get("/api/logs").json(), list)
 
 
